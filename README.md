@@ -103,4 +103,5 @@ vendor/                      the llama.cpp checkout and build
 | [docs/tuning.md](docs/tuning.md) | Filling the spare VRAM with the MoE expert cache, and the 1M KV cache measurements |
 | [docs/throughput.md](docs/throughput.md) | Prefill and decode throughput, and how speed falls with context depth |
 | [docs/opencode.md](docs/opencode.md) | Driving this server from OpenCode, with no global install |
+| [docs/pi.md](docs/pi.md) | Registering the model in Pi, and what a turn actually costs |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Known failure modes on this hardware |
