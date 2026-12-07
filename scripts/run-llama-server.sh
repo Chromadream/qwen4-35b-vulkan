@@ -17,22 +17,36 @@ N_CPU_MOE="${N_CPU_MOE:-40}"
 
 # VRAM set aside to cache recently used MoE experts. Each token uses 8 of 256
 # experts per layer, so a cache gets a high hit rate and beats pinning whole
-# layers in VRAM. Measured on this machine, decode tok/s and the peak VRAM seen
-# while processing a 30000-token prompt:
+# layers in VRAM. Measured on this machine at a 481-token prompt, decode tok/s
+# and the peak VRAM seen during the run:
 #
-#   no cache     17 tok/s    10.97 GiB
-#   2200 MiB     31 tok/s    13.05 GiB
-#   3700 MiB     36 tok/s    14.59 GiB, leaving 1.33 GiB free
-#   4800 MiB     38 tok/s    15.54 GiB, leaving 0.38 GiB free
+#   no cache     16.9 tok/s   14.40 GiB
+#   1100 MiB     21.3 tok/s   15.46 GiB
+#   2200 MiB     31.2 tok/s   14.53 GiB
+#   3300 MiB     37.1 tok/s   15.61 GiB
 #
-# 3700 matches 4400 on decode speed while keeping more than a gigabyte of
-# headroom for the compositor. Set it to 0 to disable the cache.
-MOE_CACHE_MIB="${MOE_CACHE_MIB:-3700}"
+# The micro-batch below is the larger lever, and it needs VRAM for compute
+# buffers, so the default sits at 2200. That costs about 6 tok/s of decode
+# against 3300 and buys the headroom a wide micro-batch requires.
+MOE_CACHE_MIB="${MOE_CACHE_MIB:-2200}"
 
 # The API reports this name instead of the full path to the GGUF file, which is
 # machine-specific. OpenCode's config refers to it as modelID, so a client
 # config can be committed to the repository and used on any machine.
 MODEL_ALIAS="${MODEL_ALIAS:-qwen4}"
+
+# Micro-batch size for prompt processing. This is the single largest lever on
+# time to first token for a chat client. Measured on a 14k-token chat prompt:
+#
+#   -ub 64      88 tok/s prefill, 30 tok/s decode
+#   -ub 512    365 tok/s prefill, 25 tok/s decode
+#   -ub 1024   549 tok/s prefill, 27 tok/s decode
+#   -ub 2048   720 tok/s prefill, 20 tok/s decode
+#
+# 1024 is the balance: a Pi first turn drops from about four minutes to under
+# forty seconds while decode stays usable. Larger values buy prefill the
+# conversation mostly does not need, and cost decode on every token.
+UBATCH="${UBATCH:-1024}"
 
 moe_cache_args=()
 if ((MOE_CACHE_MIB > 0)); then
@@ -72,7 +86,7 @@ exec "$LLAMA_SERVER_BIN" \
     --cache-type-k q4_0 \
     --cache-type-v q4_0 \
     -b 2048 \
-    -ub 64 \
+    -ub "$UBATCH" \
     --temp 1.0 \
     --top-p 0.95 \
     --top-k 20 \

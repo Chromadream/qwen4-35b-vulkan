@@ -27,7 +27,7 @@ LADDER_N="${LADDER_N:-40}"
 LADDER_CACHE="${LADDER_CACHE:-3700}"
 
 # Decode sweep participants, as "n_cpu_moe:cache_mib".
-DECODE_CONFIGS=("40:0" "40:2200" "40:3700" "40:4400" "40:4800" "32:0" "30:0")
+DECODE_CONFIGS=("40:0" "40:1100" "40:2200" "40:3300" "32:0" "30:0")
 
 CSV="$PROJECT_ROOT/docs/throughput.csv"
 WORK="$PROJECT_ROOT/logs"

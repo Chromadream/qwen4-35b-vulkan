@@ -102,8 +102,9 @@ The n-gram table is 38.15 GiB at BF16, which is larger than the 30 GiB of RAM
 on this machine. That is why the launch command uses `--load-mode mmap` with
 `--lazy-mode on`: the table is memory-mapped and its rows are read on demand.
 
-`--cache-ram 0` then disables the host-side prompt cache, so the server keeps no
-duplicate copy of prompt state.
+The host-side prompt cache is left disabled with `--cache-ram 0`, which costs
+nothing measurable: with a single slot the slot keeps its own state, so later
+turns still reuse the prefix. See [throughput.md](throughput.md).
 
 ## The smaller n-gram table
 

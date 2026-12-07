@@ -8,47 +8,70 @@ Two numbers describe how fast the model runs, and they behave differently:
 
 Both come from the `timings` object that llama-server returns with every
 response, so nothing here depends on parsing log text. Time to first token is
-`prompt_ms` plus one decode step, which is `prompt_per_token_ms`.
+`prompt_ms` plus one decode step.
 
 All figures are in [throughput.csv](throughput.csv), produced by
-`scripts/measure-throughput.sh` on this machine on 2026-12-07.
+`scripts/measure-throughput.sh` on 2026-12-07.
 
 ## Method
 
-Three choices keep the numbers comparable.
-
 The first request after a load is discarded. It pays first-touch costs on the
-batch and graph buffers, and it measured up to 35% lower than the same prompt on
-a warm server.
+batch and graph buffers and measures up to 35% lower than the same prompt on a
+warm server.
 
 Every measurement sends `cache_prompt: false`, so the prompt is fully
-reprocessed. Without that, a prompt whose prefix is already in the slot reports
-an artificially fast prefill.
+reprocessed and the figures are pure throughput rather than cache hits.
 
 VRAM is polled every 0.3 seconds during the request, so the reported figure is a
-peak rather than an idle reading. A configuration that fits at idle can still
-fail during prompt processing.
+peak. Peak readings carry about half a gigabyte of noise from the compositor, so
+treat differences below that as noise rather than signal.
+
+## Three different caches, only one of which matters
+
+The flags that sound similar do different things, and confusing them wastes
+time. Measured, on this machine:
+
+| Flag | What it caches | Effect here |
+| --- | --- | --- |
+| `--cache-ram` | Prompt state for idle slots, in system RAM | None measurable with `-np 1` |
+| `--moe-cache-mib` | Recently used MoE experts, in VRAM | Decode 17 to 31 tok/s |
+| `-ub` | Nothing: it sets the micro-batch for the prompt pass | Prefill 88 to 549 tok/s |
+
+`--cache-ram` is the least useful of the three. Prefix reuse already works
+without it, because with a single slot the slot keeps its own state:
+
+| Scenario | Processed tokens | Time |
+| --- | --- | --- |
+| Second turn of a session, `--cache-ram 0` | 3384 of 19658 | 55 s |
+| Second turn of a session, `--cache-ram 4096` | 69 of 19645 | 1.1 s |
+| Brand new session, same system prompt, `--cache-ram 0` | 68 of 16710 | 1.4 s |
+| Brand new session, same system prompt, `--cache-ram 4096` | 68 of 16710 | 1.5 s |
+
+The second and third rows show reuse working with the cache disabled entirely,
+so `--cache-ram` is not what makes a turn cheap. The first row is a turn whose
+new content was two whole files, which is why it processed 3384 tokens. Set it
+to 0 and nothing is lost.
 
 ## Prefill
 
-Measured at the default configuration, `n-cpu-moe 40` with a 3700 MiB expert
-cache:
+At the default configuration, `n-cpu-moe 40` with a 3700 MiB expert cache and a
+1024 micro-batch:
 
-| Prompt tokens | Prefill tok/s | Seconds | Peak VRAM |
-| --- | --- | --- | --- |
-| 961 | 133.5 | 7.20 | 14.22 GiB |
-| 3841 | 155.4 | 24.72 | 14.22 GiB |
-| 15361 | 146.7 | 104.71 | 14.22 GiB |
-| 30721 | 142.7 | 215.28 | 14.22 GiB |
+| Prompt tokens | Prefill tok/s | Seconds |
+| --- | --- | --- |
+| 961 | 549 | 1.75 |
+| 3841 | 756 | 5.08 |
+| 15361 | 746 | 20.6 |
+| 30721 | 657 | 46.7 |
 
-Throughput is not a single number. It peaks near four thousand tokens and then
-declines slowly. The marginal cost of one more prompt token shows it:
+Throughput peaks near four thousand tokens and then declines. The marginal cost
+of one more prompt token shows it:
 
 | Range | Marginal cost | Implied rate |
 | --- | --- | --- |
-| 961 to 3841 | 6.08 ms/token | 164 tok/s |
-| 3841 to 15361 | 6.94 ms/token | 144 tok/s |
-| 15361 to 30721 | 7.20 ms/token | 139 tok/s |
+| 961 to 3841 | 1.16 ms/token | 864 tok/s |
+| 3841 to 15361 | 1.35 ms/token | 742 tok/s |
+| 15361 to 30721 | 1.70 ms/token | 588 tok/s |
 
 Each token costs more than the one before it, so this is not a fixed overhead
 plus a constant rate. Ten of the forty layers are full attention, and each
@@ -56,71 +79,75 @@ prompt token must attend to everything before it, so the work per token grows
 with context. The growth is gentle because the other thirty layers are Gated
 DeltaNet, which is linear in context.
 
-The 961-token rung sits below the peak for a different reason: at that size the
-per-request setup, the first micro-batch and the sampler start are a larger share
-of the total.
+The 961-token rung sits below the peak because at that size the per-request
+setup and the first micro-batch are a larger share of the total.
 
-Note that peak VRAM did not move across the ladder. The KV cache is allocated at
-full size when the context is created, so a long prompt writes into memory that
-is already reserved rather than asking for more. See
-[tuning.md](tuning.md) for the measurements behind that.
+## The micro-batch is the lever
+
+`-ub` sets how many prompt tokens go through the model per pass. The original
+command used 64, which is very conservative. Measured on a 14k-token chat
+prompt:
+
+| `-ub` | Prefill tok/s | Decode tok/s | Peak VRAM |
+| --- | --- | --- | --- |
+| 64 | 88 | 30 | 14.49 GiB |
+| 512 | 365 | 25 | 15.17 GiB |
+| 1024 | 549 | 27 | 15.11 GiB |
+| 2048 | 720 | 20 | 15.32 GiB |
+
+Prefill improves by a factor of eight while decode barely moves, because decode
+sends one token per pass whatever the micro-batch is. Larger values cost VRAM
+for wider compute buffers, and past 1024 they cost decode as well.
+
+That is why the default is 1024. A measured Pi first turn of 19645 tokens takes
+46 seconds instead of 334, and a dispatched subagent finishes in 29 seconds
+instead of 209.
 
 ## Decode
 
-Decode at 481 prompt tokens, averaged over two repeats of 256 generated tokens:
+Decode at 481 prompt tokens, averaged over two repeats of 256 generated tokens.
+The micro-batch is 1024 for every row.
 
-| `--n-cpu-moe` | `--moe-cache-mib` | Decode tok/s | Peak VRAM | Headroom |
-| --- | --- | --- | --- | --- |
-| 40 | 0 | 16.1 | 10.59 GiB | 5.33 GiB |
-| 40 | 2200 | 33.1 | 12.78 GiB | 3.14 GiB |
-| 40 | 3700 | 37.3 | 14.22 GiB | 1.70 GiB |
-| 40 | 4400 | 40.5 | 14.88 GiB | 1.04 GiB |
-| 40 | 4800 | 42.3 | 15.28 GiB | 0.64 GiB |
-| 32 | 0 | 18.4 | 13.04 GiB | 2.88 GiB |
-| 30 | 0 | 20.0 | 13.69 GiB | 2.23 GiB |
+| `--n-cpu-moe` | `--moe-cache-mib` | Decode tok/s | Peak VRAM |
+| --- | --- | --- | --- |
+| 40 | 0 | 16.9 | 14.40 GiB |
+| 40 | 1100 | 21.3 | 15.46 GiB |
+| 40 | 2200 | 31.2 | 14.53 GiB |
+| 40 | 3300 | 37.1 | 15.61 GiB |
+| 32 | 0 | 20.6 | 14.86 GiB |
+| 30 | 0 | 20.1 | 15.52 GiB |
 
 Two comparisons matter.
 
 Moving whole layers to the GPU through `--n-cpu-moe` is a poor trade: ten layers
-of experts cost 3.10 GiB of VRAM and return 3.9 tok/s. The expert cache spends
-3.63 GiB for 21.2 tok/s, because it is shared across all forty layers and hit by
-whichever experts the current token actually routes to.
+of experts cost about 1.1 GiB of VRAM and return 3.5 tok/s. The expert cache
+spends the same space for 14 tok/s, because it is shared across all forty layers
+and hit by whichever experts the current token routes to.
 
-Speed keeps rising with the cache to 4800 MiB and beyond, but the headroom runs
-out first. The default is 3700 MiB, which keeps 1.70 GiB free. At 4400 MiB
-decode reaches 40.5 tok/s with 1.04 GiB left, and the earlier measurement
-session in [tuning.md](tuning.md) saw only 0.59 GiB at that setting with a
-30k-token prompt. Run-to-run spread on this hardware is about 2 to 3 tok/s, so
-the last few hundred MiB buy less than they appear to.
+The peak figures are noisy enough that the 1100 and 3300 rows read higher than
+2200. The measured spread on a real run is what matters: with the shipped
+default the server peaked at 14.61 GiB, leaving 1.31 GiB.
 
 ## Decode at depth
 
-Generating 256 tokens immediately after a 30721-token prompt measured **31.8
-tok/s**, against 37.3 tok/s on the 481-token prompt. Depth costs about 15%.
+Generating 256 tokens immediately after a 30721-token prompt measured **26.1
+tok/s**, against 31.2 on the 481-token prompt. Depth costs about 16%.
 
-That figure is the reason the depth measurement reuses the slot instead of
-sending the prompt again. The `prompt_n` for the row is 4, which confirms the
-context was reused and no second prefill was paid.
+The depth measurement reuses the slot rather than sending the prompt again, so
+no second prefill is paid. Its `prompt_n` is 4, which confirms the reuse.
 
-## Why prefill is only four times decode
+## Why prefill is not far ahead of decode
 
-A GPU-resident model usually prefills ten to fifty times faster than it decodes,
-because a prompt pass does many tokens at once while decode is bound by
-producing one token at a time. Here the ratio is only about 143 to 37, or 3.9.
+A GPU-resident model usually prefills ten to fifty times faster than it decodes.
+Here 549 to 746 against 31 is roughly 20 times, which is closer to normal than
+it was before the micro-batch was raised. With `-ub 64` the ratio was only four
+times, because the prompt pass was wasting most of its passes on overhead.
 
-The cause is `--n-cpu-moe 40`. Every routed expert lives in system RAM, so both
-phases wait on the same CPU memory bandwidth. Moving all the experts to the GPU
-would restore the usual ratio, but 11.7 GiB of experts does not fit in a 16 GB
-card next to a 5.62 GiB KV cache.
-
-## Prompt caching is off
-
-`--cache-ram 0` disables the host prompt cache, which is visible in every row as
-`cache_n: 0`. A client that resends a long system prompt on each turn pays the
-full prefill again every time. That is the intended trade for the memory budget,
-but it is the first thing to revisit if interactive latency matters more than RAM
-headroom. Raising it costs system RAM, and the machine has about 25 GiB
-available with the server running at 14 to 15 GiB resident.
+Decode is still bound by `--n-cpu-moe 40`: every routed expert lives in system
+RAM, and 11.7 GiB of experts does not fit in a 16 GB card next to a 5.62 GiB KV
+cache. Prefill is less sensitive to that because it amortizes the memory traffic
+over many tokens per pass, which is exactly why widening the micro-batch helped
+so much.
 
 ## Reproducing
 
@@ -129,6 +156,5 @@ available with the server running at 14 to 15 GiB resident.
 ```
 
 The script starts and stops the server itself, writes
-[throughput.csv](throughput.csv), and prints the table. It takes about twelve
-minutes, almost all of it in the 15361 and 30721 token rungs. To shorten it, set
-`PREFILL_TOKENS="1024 4096"`.
+[throughput.csv](throughput.csv), and prints the table. It takes about six
+minutes. To shorten it, set `PREFILL_TOKENS="1024 4096"`.

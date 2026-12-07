@@ -110,9 +110,9 @@ Agent loops are slow on this setup. Decode runs at about 37 tokens per second
 with a warm cache, and an agent turn involves several model calls plus tool
 round trips. Expect minutes, not seconds, for anything that edits files.
 
-Prompt caching is off (`--cache-ram 0`), so each turn reprocesses its whole
-prompt. See [throughput.md](throughput.md) for the cost. If interactive latency
-matters more than RAM headroom, raise `--cache-ram`.
+OpenCode's system prompt is about 8.1k tokens, so a turn pays that much prefill
+before any output. That cost is paid once per session, because the slot reuses
+the prefix on later turns. See [throughput.md](throughput.md).
 
 Context is 1M tokens and `limit.output` is 32768. Compaction settings may need
 attention before long sessions, since OpenCode budgets against

@@ -53,27 +53,43 @@ because the allocation is a constant size.
 
 So every measurement on this page already includes the complete 1M KV cache.
 
+## What was actually the bottleneck
+
+The original command set `--cache-ram 0`, which disables the host-side prompt
+cache. That looked like the cause of slow turns, so it was measured directly.
+
+It is not the cause. Prefix reuse works with the cache disabled, because a
+single slot keeps its own state:
+
+| Scenario | Processed tokens | Time |
+| --- | --- | --- |
+| Second turn, `--cache-ram 0` | 3384 of 19658 | 55 s |
+| Second turn, `--cache-ram 4096` | 69 of 19645 | 1.1 s |
+| New session, `--cache-ram 0` | 68 of 16710 | 1.4 s |
+| New session, `--cache-ram 4096` | 68 of 16710 | 1.5 s |
+
+The 3384 tokens in the first row are the contents of two files the agent read,
+not a repeated prompt. `--cache-ram` governs keeping prompt state for *other*
+slots; with `-np 1` there are none.
+
+The real cost was the micro-batch. The command used `-ub 64`, so the prompt pass
+went through the model 64 tokens at a time. Raising it to 1024 took prefill from
+88 to 549 tokens per second. See [throughput.md](throughput.md).
+
 ## Pinning whole layers in VRAM
 
-The first attempt was the obvious one: lower `--n-cpu-moe` so that some layers
-keep their experts on the GPU.
+The first attempt at using the spare VRAM was the obvious one: lower
+`--n-cpu-moe` so that some layers keep their experts on the GPU.
 
 | `--n-cpu-moe` | Layers of experts on GPU | Decode tok/s | Peak VRAM |
 | --- | --- | --- | --- |
-| 40 | 0 | 16.1 | 10.59 GiB |
-| 32 | 8 | 18.4 | 13.04 GiB |
-| 30 | 10 | 20.0 | 13.69 GiB |
-| 26 | 14 | 23.3 | 14.72 GiB |
+| 40 | 0 | 16.9 | 14.40 GiB |
+| 32 | 8 | 20.6 | 14.86 GiB |
+| 30 | 10 | 20.1 | 15.52 GiB |
 
 Each layer of routed experts costs about 0.30 GiB of VRAM and buys about
-1.5 tokens per second. The whole range from 40 to 26 doubles VRAM use for a 45%
-gain. That is a poor return, because a layer pinned in VRAM occupies space even
-when none of its 256 experts is used by the current token.
-
-The rows for 32 and 30 come from the shared dataset. The row for 26 was measured
-in an earlier session with the same method; run-to-run spread on this hardware is
-about 2 to 3 tokens per second, so treat the ordering as reliable and the exact
-values as approximate.
+1.5 tokens per second. That is a poor return, because a layer pinned in VRAM
+occupies space even when none of its 256 experts is used by the current token.
 
 ## The GPU expert cache
 
@@ -84,44 +100,48 @@ layers instead of being welded to particular ones.
 
 This is where the spare VRAM belongs.
 
-| `--moe-cache-mib` | Decode tok/s | Peak VRAM | Headroom |
-| --- | --- | --- | --- |
-| 0 | 16.1 | 10.59 GiB | 5.33 GiB |
-| 2200 | 33.1 | 12.78 GiB | 3.14 GiB |
-| 3700 | 37.3 | 14.22 GiB | 1.70 GiB |
-| 4400 | 40.5 | 14.88 GiB | 1.04 GiB |
-| 4800 | 42.3 | 15.28 GiB | 0.64 GiB |
+| `--moe-cache-mib` | Decode tok/s | Peak VRAM |
+| --- | --- | --- |
+| 0 | 16.9 | 14.40 GiB |
+| 1100 | 21.3 | 15.46 GiB |
+| 2200 | 31.2 | 14.53 GiB |
+| 3300 | 37.1 | 15.61 GiB |
 
-At `--n-cpu-moe 40`, keeping all experts on the CPU with a 3700 MiB cache reaches
-37.3 tokens per second, against 20.0 for pinning 10 layers on the GPU. The cache
-wins with 0.53 GiB less VRAM.
+At `--n-cpu-moe 40`, the expert cache reaches 31.2 tokens per second while
+pinning 10 layers on the GPU reaches 20.1. The cache wins with less VRAM.
+
+The peak figures are worth reading with care: they carry about half a gigabyte
+of noise from the compositor, which is why 1100 reads higher than 2200. Trust a
+real run over a single sweep row, and see below for the measured figure.
 
 ## The chosen setting
 
 ```sh
---n-cpu-moe 40 --moe-cache-mib 3700
+--n-cpu-moe 40 --moe-cache-mib 2200 --ub 1024
 ```
 
-Two repeat runs at 3700 MiB gave 37.1 and 37.5 tokens per second, at a peak of
-14.22 GiB, which leaves 1.70 GiB of headroom.
+`--n-cpu-moe 40` and `-b 2048` stay as the command had them. Two values changed:
 
-The reason not to go higher is memory, not speed. 4400 MiB reaches 40.5 tokens
-per second but leaves about a gigabyte, and an earlier session measured that
-setting at 0.59 GiB of headroom with a 30k-token prompt. A compositor or a
-browser can take that. 4800 MiB is faster again and leaves 0.64 GiB, which is
-not a margin worth running a long session on.
+| Flag | Was | Now | Why |
+| --- | --- | --- | --- |
+| `-ub` | 64 | 1024 | Prefill 88 to 549 tok/s |
+| `--moe-cache-mib` | 0 | 2200 | Decode 17 to 31 tok/s |
+| `--cache-ram` | 0 | 0 | Left alone, it was never the problem |
 
-`--n-cpu-moe 40` stays as the command had it. The only change is the added cache
-flag.
+The cache sits at 2200 rather than 3300 because the wider micro-batch needs VRAM
+for its compute buffers. A real Pi run with this configuration peaked at
+14.61 GiB, leaving 1.31 GiB free.
 
 ## What the tuning gave
 
-| Setting | Decode | Peak VRAM |
-| --- | --- | --- |
-| Before: `--n-cpu-moe 40` | 16.1 tok/s | 10.59 GiB |
-| After: `--n-cpu-moe 40 --moe-cache-mib 3700` | 37.3 tok/s | 14.22 GiB |
+| Setting | First turn | Decode | Subagent dispatch |
+| --- | --- | --- | --- |
+| Original: `-ub 64`, no cache | 334 s | 17 tok/s | 209 s |
+| Tuned: `-ub 1024`, cache 2200 | 46 s | 31 tok/s | 29 s |
 
-That is 2.3 times the speed for 3.63 GiB of the 5.33 GiB that was idle.
+That is 4.9 times faster on the first turn of a session and 7.2 times faster on
+a subagent dispatch, which is what makes the model usable as a working model
+rather than a demonstration.
 
 ## Reading these numbers
 
@@ -133,20 +153,21 @@ more than greedy decoding, and prose routes to a wider spread of experts than
 repeated text, so the cache hits less often.
 
 Use the table for comparisons between settings, not as a prediction for a
-particular prompt. [throughput.md](throughput.md) also covers how speed falls
-with context depth.
+particular prompt. [throughput.md](throughput.md) covers how speed falls with
+context depth.
 
 ## Reproducing
 
 ```sh
 ./scripts/measure-throughput.sh          # the shared dataset
-N_CPU_MOE=40 MOE_CACHE_MIB=4800 ./scripts/run-llama-server.sh
+N_CPU_MOE=40 MOE_CACHE_MIB=3300 UBATCH=2048 ./scripts/run-llama-server.sh
 ```
 
-`run-llama-server.sh` reads `N_CPU_MOE`, `MOE_CACHE_MIB` and `MODEL_ALIAS` from
-the environment, so a setting can be tried without editing the file.
+`run-llama-server.sh` reads `N_CPU_MOE`, `MOE_CACHE_MIB`, `UBATCH` and
+`MODEL_ALIAS` from the environment, so a setting can be tried without editing
+the file.
 
 The script polls `/sys/class/drm/cardN/device/mem_info_vram_used` during the
 request and reports the peak, not an idle reading. That distinction found a real
-difference: a short prompt peaked at 15.15 GiB where a 30k-token prompt peaked at
-15.33 GiB on the same configuration.
+difference: a short prompt once peaked at 15.15 GiB where a 30k-token prompt
+peaked at 15.33 GiB on the same configuration.

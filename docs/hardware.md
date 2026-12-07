@@ -154,11 +154,12 @@ machine thrashes, the first thing to try is the Q8_0 n-gram table at 20.27 GiB.
 See [models.md](models.md).
 
 About 5.3 GiB of VRAM stays unused at the original settings, and that space is
-now taken by the MoE expert cache. Adding `--moe-cache-mib 3700` raised
-decode from 16.1 to 37.3 tokens per second at a peak of 14.22 GiB, which leaves
-1.70 GiB of headroom. Pinning whole layers instead reached only 20.0 tokens per
-second. The measurements are in [tuning.md](tuning.md), and the prefill and
-decode figures are in [throughput.md](throughput.md).
+now taken by the MoE expert cache, and the rest of the gain came from widening
+the micro-batch. `--moe-cache-mib 2200` raised decode from 16.9 to 31.2 tokens
+per second, and `-ub 1024` raised prefill from 88 to 549. A real Pi run peaked
+at 14.61 GiB, leaving 1.31 GiB of headroom. Pinning whole layers instead reached
+only 20.1 tokens per second. The measurements are in [tuning.md](tuning.md), and
+the prefill and decode figures are in [throughput.md](throughput.md).
 
 ## Disk
 

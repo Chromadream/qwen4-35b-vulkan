@@ -1,20 +1,18 @@
 config,phase,prompt_tokens,prefill_tok_s,decode_tokens,decode_tok_s,peak_vram_gib,note
-n-cpu-moe=40 cache=0MiB,decode,481,96.9,256,16.1,10.59,repeat 1
-n-cpu-moe=40 cache=0MiB,decode,481,97.6,256,16.0,10.59,repeat 2
-n-cpu-moe=40 cache=2200MiB,decode,481,120.5,256,33.3,12.78,repeat 1
-n-cpu-moe=40 cache=2200MiB,decode,481,114.2,256,32.9,12.78,repeat 2
-n-cpu-moe=40 cache=3700MiB,decode,481,126.4,256,37.1,14.22,repeat 1
-n-cpu-moe=40 cache=3700MiB,decode,481,152.9,256,37.5,14.24,repeat 2
-n-cpu-moe=40 cache=4400MiB,decode,481,144.4,256,38.7,14.88,repeat 1
-n-cpu-moe=40 cache=4400MiB,decode,481,154.9,256,42.4,14.88,repeat 2
-n-cpu-moe=40 cache=4800MiB,decode,481,149.3,256,40.8,15.28,repeat 1
-n-cpu-moe=40 cache=4800MiB,decode,481,155.9,256,43.9,15.27,repeat 2
-n-cpu-moe=32 cache=0MiB,decode,481,112.8,256,18.4,13.04,repeat 1
-n-cpu-moe=32 cache=0MiB,decode,481,115.3,256,18.5,13.04,repeat 2
-n-cpu-moe=30 cache=0MiB,decode,481,121.4,256,20.2,13.69,repeat 1
-n-cpu-moe=30 cache=0MiB,decode,481,120.0,256,19.8,13.69,repeat 2
-n-cpu-moe=40 cache=3700MiB,prefill,961,133.5,8,30.9,14.22,target 1024
-n-cpu-moe=40 cache=3700MiB,prefill,3841,155.4,8,35.3,14.22,target 4096
-n-cpu-moe=40 cache=3700MiB,prefill,15361,146.7,8,28.5,14.22,target 16384
-n-cpu-moe=40 cache=3700MiB,prefill,30721,142.7,8,34.5,14.22,target 32768
-n-cpu-moe=40 cache=3700MiB,decode-at-depth,4,54.2,256,31.8,14.22,after 32768 prompt tokens
+n-cpu-moe=40 cache=0MiB,decode,481,327.1,256,17.2,14.40,repeat 1
+n-cpu-moe=40 cache=0MiB,decode,481,317.4,256,16.6,14.40,repeat 2
+n-cpu-moe=40 cache=1100MiB,decode,481,334.8,256,21.4,15.46,repeat 1
+n-cpu-moe=40 cache=1100MiB,decode,481,332.8,256,21.3,15.46,repeat 2
+n-cpu-moe=40 cache=2200MiB,decode,481,361.5,256,31.2,14.53,repeat 1
+n-cpu-moe=40 cache=2200MiB,decode,481,348.9,256,31.2,14.53,repeat 2
+n-cpu-moe=40 cache=3300MiB,decode,481,383.4,256,37.0,15.61,repeat 1
+n-cpu-moe=40 cache=3300MiB,decode,481,375.2,256,37.2,15.61,repeat 2
+n-cpu-moe=32 cache=0MiB,decode,481,377.8,256,20.7,14.84,repeat 1
+n-cpu-moe=32 cache=0MiB,decode,481,361.6,256,20.5,14.88,repeat 2
+n-cpu-moe=30 cache=0MiB,decode,481,385.8,256,19.6,15.50,repeat 1
+n-cpu-moe=30 cache=0MiB,decode,481,376.6,256,20.6,15.54,repeat 2
+n-cpu-moe=40 cache=3700MiB,prefill,961,549.2,8,33.1,15.04,target 1024
+n-cpu-moe=40 cache=3700MiB,prefill,3841,755.9,8,31.5,15.05,target 4096
+n-cpu-moe=40 cache=3700MiB,prefill,15361,745.8,8,25.7,15.07,target 16384
+n-cpu-moe=40 cache=3700MiB,prefill,30721,657.4,8,18.5,15.10,target 32768
+n-cpu-moe=40 cache=3700MiB,decode-at-depth,4,45.0,256,26.1,15.09,after 32768 prompt tokens

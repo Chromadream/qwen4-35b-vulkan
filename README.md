@@ -19,9 +19,10 @@ downloaded, and the server answered a real request.
 | Weights | 14.47 GiB |
 | n-gram table | 38.15 GiB |
 | Projector | 0.84 GiB, `mmproj-F16.gguf` from the unsloth repository |
-| Expert routing | `--n-cpu-moe 40 --moe-cache-mib 3700` |
-| Decode | 37.3 tokens per second, 14.22 GiB of VRAM |
-| Prefill | 143 to 155 tokens per second, depending on prompt length |
+| Expert routing | `--n-cpu-moe 40 --moe-cache-mib 2200 --ub 1024` |
+| Decode | 31.2 tokens per second, 14.61 GiB of VRAM |
+| Prefill | 549 to 756 tokens per second, depending on prompt length |
+| First turn in Pi | 50 seconds for a 19645-token prompt |
 | One-shot test | `demos/tic-tac-toe.html`, no white color, game logic verified |
 
 The build number 12977 answers the `b12974` or newer requirement. See

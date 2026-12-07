@@ -164,9 +164,10 @@ as written, loaded the model, and answered two chat requests.
 | Resident memory of the process | 14.82 GiB |
 
 Those figures are from the command exactly as written. After the expert routing
-tuning in [tuning.md](tuning.md), decode measured 37.3 tokens per second in the
-benchmark and 33.3 on a real request, at 14.22 GiB of VRAM. Prefill and decode
-across context lengths are in [throughput.md](throughput.md).
+tuning in [tuning.md](tuning.md), decode measured 31.2 tokens per second in the
+benchmark and prefill 549 to 756, at 14.53 GiB of VRAM. A real Pi first turn of
+19645 tokens completes in 50 seconds. Prefill and decode across context lengths
+are in [throughput.md](throughput.md).
 
 A request for `84 * 3 / 2` returned `126`.
 
@@ -197,8 +198,9 @@ to be resident. Keep the current combination.
 W srv init: --cache-idle-slots requires --cache-ram, disabling
 ```
 
-Expected. `--cache-ram 0` disables the prompt cache, and idle-slot caching
-depends on it.
+Expected. `--cache-ram 0` disables the idle-slot cache, which depends on it.
+Measured, that costs nothing here: prefix reuse still works through the single
+slot. See [throughput.md](throughput.md).
 
 ```
 W model has unused tensor blk.40.attn_k.weight ... -- ignoring

@@ -95,21 +95,25 @@ Fix: keep `--load-mode mmap`. Do not combine `--lazy-mode on` with
 
 Symptom: a long prompt takes minutes before the first output token.
 
-Cause: `-ub 64` limits the physical batch to 64 tokens. With `-b 2048` the
-server needs 32 passes for each 2048-token chunk.
+Cause: the micro-batch is too small. `-ub 64` limits the physical batch to 64
+tokens, so with `-b 2048` the server needs 32 passes for each chunk. Raising it
+to 1024 took prefill from 88 to 549 tokens per second.
 
-Fix: raise `-ub`, for example to `256` or `512`, and watch VRAM. The low value
-was chosen to keep peak memory down, not for speed.
+Fix: the shipped default is now `-ub 1024`. Raise it further with
+`UBATCH=2048 ./scripts/run-llama-server.sh`, and watch VRAM: the wider batch
+needs more for compute buffers and costs decode speed.
 
 ## Every request is slow, even with the same prompt
 
 Symptom: repeating a prompt costs the same time as the first run.
 
-Cause: `--cache-ram 0` disables the prompt cache. The server reprocesses the
-prompt each time.
+Cause: usually the first turn of a new session, which pays the full prompt once.
+Measured, later turns reuse the prefix even with `--cache-ram 0`, because the
+single slot keeps its own state.
 
-Fix: this is intended. To allow reuse, set a limit such as `--cache-ram 2048`,
-which costs RAM. Confirm the machine has room first.
+Fix: nothing to fix if it is the first turn. If *every* turn is slow, the
+micro-batch is small; see the entry above. Raising `--cache-ram` was measured
+and does not help here.
 
 ## `--ple` does not load the n-gram file
 

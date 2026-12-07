@@ -93,30 +93,31 @@ Tool calling is the part that matters for subagent work, and it round trips.
 The server logs give the real figures for those runs, and they are worse than
 the raw numbers in [throughput.md](throughput.md):
 
-| Request | Prompt tokens | Prefill | Rate | Decode |
-| --- | --- | --- | --- | --- |
-| First turn | 16670 | 268.0 s | 62.2 tok/s | 22.6 tok/s |
-| Tool follow-up turn | 19644 | 284.5 s | 69.1 tok/s | 23.3 tok/s |
-| Second run, first turn | 16681 | 244.4 s | 68.3 tok/s | 22.0 tok/s |
-| Short follow-up | 69 | 1.1 s | 62.8 tok/s | 23.2 tok/s |
+The figures below were measured after the micro-batch was raised from 64 to
+1024, which is the change that made this usable. See
+[throughput.md](throughput.md) for the comparison.
 
-Three conclusions follow.
+| Request | Prompt tokens | Prefill | Rate |
+| --- | --- | --- | --- |
+| First turn of a session | 19645 | 46.3 s | 424 tok/s |
+| Tool follow-up turn | 226 | 1.6 s | 141 tok/s |
+| Whole command, wall clock | 19645 plus generation | 50 s | |
 
-Pi's own system prompt plus the tool schemas is about **16.7k tokens**. That is
-the floor for every new session, not a large conversation.
+Two conclusions follow.
 
-Prefill through Pi runs at **62 to 69 tokens per second**, not the 143 that the
-raw `/completion` benchmark reached on a similar prompt length. Pi sends a chat
-completion with a chat template, tool schemas and non-greedy sampling, and
-llama.cpp spends extra time on the template and the tool grammar. Budget for
-roughly half the benchmarked prefill rate.
+Pi's own system prompt plus the tool schemas is about **19.6k tokens** when
+tools are enabled, and 16.7k without. That is the floor for every new session,
+not a large conversation.
 
-Decode through Pi is **22 to 25 tokens per second**, against 37 for greedy
-decoding, for the same reason: sampling at temperature 1.0 with top-k 20 costs
-more than picking the top token.
+The floor is paid once per session, not once per turn. A follow-up turn that
+adds 226 tokens costs 1.6 seconds, because the slot reuses the prefix. Before
+the micro-batch change the same first turn took 224 seconds, and a subagent
+dispatch took 209; both now take 46 and 29.
 
-So one agent turn is around four minutes of prompt processing before any output
-appears, plus generation.
+Decode through Pi runs at roughly 22 to 31 tokens per second depending on
+sampling, against 31 for the greedy benchmark. The chat endpoint is also slower
+at prefill than a raw `/completion` probe: 89 against 132 tok/s at 2.5k tokens
+on the same server.
 
 ### A running session needs a reload
 
@@ -138,18 +139,18 @@ Agent({ subagent_type: "general-purpose", model: "llamacpp/qwen4", prompt: "..."
 Or pick it interactively with `/model`. The launch command must be running
 first; nothing here starts the server for you.
 
-Expect it to be slow. One turn is about four minutes of prompt processing plus
-generation, because Pi's system prompt and tool schemas come to roughly 16.7k
-tokens, prefill runs near 65 tokens per second through the chat endpoint, and
-`--cache-ram 0` means that prompt is reprocessed every turn.
+Expect the first turn of a session to take around 50 seconds, because Pi's
+system prompt and tool schemas come to about 19.6k tokens. Later turns are
+cheap: they reuse the prefix and process only what changed.
 
 ## Why 512k and not 1M
 
 The server was started with `-c 1048576`, and the model does support it. But Pi
 budgets its compaction against `contextWindow`, so declaring the full million
 means Pi will rarely compact, and a conversation that grows large pays a prefill
-cost that grows with it. At the measured 65 tokens per second through Pi, a
-512k prompt would take about two hours to process before the first output token.
+cost that grows with it. At the measured 657 tokens per second on a 30k-token
+prompt, a full 512k prompt would take roughly thirteen minutes before the first
+output token.
 
 524288 is the compromise: enough headroom for real work, while Pi still
 compacts before the arithmetic becomes hopeless. The more practical lever is

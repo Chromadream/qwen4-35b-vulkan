@@ -129,22 +129,22 @@ per layer. That is a poor trade, because a pinned layer occupies VRAM even when
 none of its 256 experts is used. The expert cache below is a better use of the
 same space. Measurements for both are in [tuning.md](tuning.md).
 
-### `--moe-cache-mib 3700` (line 2764)
+### `--moe-cache-mib 2200` (line 2764)
 
-Reserves 3700 MiB of VRAM to cache MoE experts that are otherwise kept in system
+Reserves 2200 MiB of VRAM to cache MoE experts that are otherwise kept in system
 RAM. The help text reads "GPU cache size in MiB for the MoE experts kept in the
 CPU".
 
 Each token routes to 8 of 256 experts per layer, so a cache of recently used
 experts hits often and the space is shared across all 40 layers. This flag is
 the one addition to the original command, and it is where the spare VRAM went:
-decode went from 16.1 to 37.3 tokens per second, at a peak of 14.22 GiB with
-1.70 GiB of headroom.
+decode went from 16.9 to 31.2 tokens per second. A real Pi run with this
+configuration peaked at 14.61 GiB, leaving 1.31 GiB free.
 
-Higher values are faster but leave less room: 4400 MiB measured 40.5 tokens per
-second with about 1 GiB free, and 4800 MiB measured 42.3 with 0.64 GiB. 3700 is
-the largest default that keeps a comfortable margin. Set it to 0 to disable the
-cache; `scripts/run-llama-server.sh` then omits the flag. The full table is in
+2200 rather than more, because the wider micro-batch needs VRAM for compute
+buffers. 3300 MiB measured 37.1 tokens per second but pushed the peak to
+15.61 GiB, under a third of a gigabyte of headroom. Set the flag to 0 to disable
+the cache; `scripts/run-llama-server.sh` then omits it. The full table is in
 [tuning.md](tuning.md).
 
 ## Context and batching
@@ -179,17 +179,25 @@ This matters for memory. The KV cache is allocated for the context size, and
 more slots mean more concurrent sequences. One slot keeps the footprint at the
 minimum.
 
-### `-b 2048` and `-ub 64` (lines 1660, 1667)
+### `-b 2048` and `-ub 1024` (lines 1660, 1667)
 
 `-b` is the logical maximum batch size. `-ub` is the physical maximum batch
 size, which is the micro-batch.
 
-With a logical batch of 2048 and a micro-batch of 64, prompt processing runs in
-32 passes per chunk. That is slow for long prompts but keeps peak memory low,
-because less work is in flight at once.
+The command originally used `-ub 64`, which runs prompt processing in 32 passes
+per 2048-token chunk. That was the real cause of slow turns, not the prompt
+cache. Measured on a 14k-token chat prompt:
 
-If prompt processing is too slow for your use, raise `-ub`. Watch VRAM when you
-do.
+| `-ub` | Prefill tok/s | Decode tok/s |
+| --- | --- | --- |
+| 64 | 88 | 30 |
+| 512 | 365 | 25 |
+| 1024 | 549 | 27 |
+| 2048 | 720 | 20 |
+
+Prefill improves by a factor of eight because decode sends one token per pass
+whatever the micro-batch is. Past 1024 the extra VRAM for compute buffers starts
+to cost decode, so the default is now 1024 and `-b 2048` is unchanged.
 
 ### `--cache-type-k q4_0` and `--cache-type-v q4_0` (lines 2433, 2446)
 
