@@ -6,6 +6,35 @@ The project holds the build scripts, the model download scripts, and the
 launch command for `llama-server`. It also holds the notes from the
 environment audit in [docs/](docs/).
 
+## Where the model lives
+
+The model does not fit in that card. Only about 1.8 GiB of the weights are in
+VRAM. The rest sits in system memory or is read from disk as it is needed, and
+that split is the point of the repository.
+
+| Memory | Holds | Size |
+| --- | --- | --- |
+| VRAM | Dense path: attention, SSM, shared experts, indexer, output head | 1.82 GiB |
+| VRAM | MoE expert cache, `--moe-cache-mib 2200` | 2.20 GiB |
+| VRAM | KV cache at 1M context, `q4_0` | 5.62 GiB |
+| VRAM | Vulkan compute buffers at `-ub 1024` | 5.06 GiB |
+| System RAM | Routed experts for all 40 layers, `--n-cpu-moe 40` | 11.70 GiB |
+| System RAM | Token embedding, which llama.cpp treats as an input layer | 0.95 GiB |
+| System RAM | Multimodal projector, kept on the CPU by `--no-mmproj-offload` | 0.84 GiB |
+| Disk, memory-mapped | N-gram table, rows read on demand | 38.15 GiB |
+
+Measured while serving: **14.70 GiB of the card's 15.92 GiB**, and a server
+process residing at **16.16 GiB of system RAM**.
+
+So the requirement is a 16 GB card plus about 16 GiB of RAM plus 54 GiB of disk,
+not a 16 GB card on its own. A machine with less system RAM can still run it,
+because `--lazy-mode on` keeps the n-gram table mapped rather than resident, but
+it will page.
+
+[hardware.md](docs/hardware.md) has the per-tensor measurements behind these
+figures, and [tuning.md](docs/tuning.md) explains why only the dense path earns
+a place in VRAM.
+
 ## State
 
 The setup is complete and verified. llama-server is built, the models are
@@ -16,11 +45,11 @@ downloaded, and the server answered a real request.
 | Build tools | installed |
 | `llama-server` | built, `v1.1.1-dev`, build 12977, Vulkan backend |
 | Vulkan device | `Vulkan0`, AMD Radeon RX 9060 XT |
-| Weights | 14.47 GiB |
+| Weights | 14.47 GiB of tensor data, split between VRAM and system RAM (above) |
 | n-gram table | 38.15 GiB |
 | Projector | 0.84 GiB, `mmproj-F16.gguf` from the unsloth repository |
 | Expert routing | `--n-cpu-moe 40 --moe-cache-mib 2200 --ub 1024` |
-| Decode | 31.2 tokens per second, 14.61 GiB of VRAM |
+| Decode | 31.2 tokens per second |
 | Prefill | 549 to 756 tokens per second, depending on prompt length |
 | First turn in Pi | 50 seconds for a 19645-token prompt |
 | One-shot test | `demos/tic-tac-toe.html`, no white color, game logic verified |

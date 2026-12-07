@@ -130,7 +130,7 @@ real run over a single sweep row, and see below for the measured figure.
 
 The cache sits at 2200 rather than 3300 because the wider micro-batch needs VRAM
 for its compute buffers. A real Pi run with this configuration peaked at
-14.61 GiB, leaving 1.31 GiB free.
+about 14.7 GiB, leaving 1.2 GiB free.
 
 ## What the tuning gave
 
