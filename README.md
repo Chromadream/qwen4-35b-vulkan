@@ -1,6 +1,6 @@
 # qwen4
 
-Run a Qwen4 35B A3B model with llama.cpp on this machine.
+Run a Qwen4 35B A3B model with llama.cpp on a 16 GB AMD RX 9060 XT.
 
 The project holds the build scripts, the model download scripts, and the
 launch command for `llama-server`. It also holds the notes from the
@@ -35,10 +35,10 @@ The build number 12977 answers the `b12974` or newer requirement. See
 Run these in order.
 
 ```sh
-# 1. Install the build tools. Already done on this machine.
+# 1. Install the build tools, if they are missing.
 ./scripts/setup-deps.sh
 
-# 2. Build llama-server with the Vulkan backend. Already done.
+# 2. Build llama-server with the Vulkan backend.
 ./scripts/build-llama.sh
 
 # 3. Download the models. Resumes where it stopped.
