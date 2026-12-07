@@ -1,0 +1,52 @@
+// OpenCode configuration for the llama.cpp server in this repository.
+//
+// OpenCode searches from the working directory upward and merges a project
+// config, so this file is picked up when OpenCode runs from the repository
+// root. scripts/opencode.sh does that for you.
+//
+// The port here is the single source of truth: scripts/opencode.sh reads it
+// back and starts llama-server on the same port, so the two cannot drift.
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "llamacpp/qwen4",
+  "providers": {
+    "llamacpp": {
+      "name": "llama.cpp on this machine",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:9931/v1",
+        // llama-server sets no API key unless it is started with --api-key.
+        // A literal placeholder keeps clients that reject an empty key happy.
+        // This is not a secret.
+        "apiKey": "sk-local-no-auth"
+      },
+      "models": {
+        "qwen4": {
+          "name": "Qwen4 35B A3B, IQ3_XXS, 1M context",
+          // Matches the --alias the server is started with.
+          "modelID": "qwen4",
+          "capabilities": {
+            // The GGUF chat template implements OpenAI tool calls: it has a
+            // render_tools macro that emits <tools></tools>, plus tool_call and
+            // tool_call_id. Without this, OpenCode treats a custom model as
+            // tool-less.
+            "tools": true,
+            // The multimodal projector is loaded, so images are accepted.
+            "input": ["text", "image"],
+            "output": ["text"]
+          },
+          "compatibility": {
+            // llama-server streams thinking tokens in reasoning_content.
+            "reasoningField": "reasoning_content",
+            // llama-server accepts max_tokens, not max_completion_tokens.
+            "maxTokensField": "max_tokens"
+          },
+          "limit": {
+            "context": 1048576,
+            "output": 32768
+          }
+        }
+      }
+    }
+  }
+}

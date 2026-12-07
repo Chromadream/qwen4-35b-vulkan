@@ -1,0 +1,14 @@
+# Model weights. Large binary files, never commit them.
+models/*
+!models/.gitkeep
+
+# The llama.cpp checkout and build output.
+vendor/
+
+# Scratch output: benchmark payloads, server logs, VRAM samples.
+logs/
+
+# Local overrides.
+config/models.local.env
+*.log
+__pycache__

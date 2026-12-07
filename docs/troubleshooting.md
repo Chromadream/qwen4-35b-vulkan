@@ -1,0 +1,201 @@
+# Troubleshooting
+
+These are the failure modes this configuration can hit on this machine. Each
+entry gives the symptom, the cause, and the fix.
+
+## llama.cpp picks the Intel integrated GPU
+
+Symptom: the server starts but generation is very slow, or the startup log
+reports a small VRAM budget.
+
+Cause: the machine has two Vulkan devices. The built binary reports them in this
+order:
+
+```
+Vulkan0: AMD Radeon RX 9060 XT (RADV GFX1200) (16304 MiB, 14861 MiB free)
+Vulkan1: Intel(R) Graphics (ARL) (23638 MiB, 21274 MiB free)
+```
+
+The launch command does not name a device, so llama.cpp takes the first one.
+`Vulkan0` is the AMD card, so no flag is needed today. A driver update could
+change the order.
+
+Check which devices llama.cpp sees:
+
+```sh
+vendor/llama.cpp/build/bin/llama-server --list-devices
+```
+
+Pick the AMD device by name:
+
+```sh
+./scripts/run-llama-server.sh --device Vulkan0
+```
+
+Use the exact name that `--list-devices` prints. Extra arguments pass through
+to `llama-server`, so no edit to the script is needed.
+
+## Load stops with a V cache error
+
+Symptom: startup fails with
+`V cache type q4_0 with block size 32 does not divide n_embd_head_v`.
+
+Cause: the V head dimension of some layer is not a multiple of the `q4_0` block
+size, which is 32.
+
+Fix: use `--cache-type-v f16` for that model, or pick a quantized type with a
+smaller block. A `f16` V cache uses more memory, so recompute the budget with
+`scripts/kv-budget.py`.
+
+## Load stops because flash attention is off
+
+Symptom: startup fails with a message that a quantized V cache needs flash
+attention.
+
+Cause: `src/llama-context.cpp` rejects a quantized V cache unless flash
+attention is enabled.
+
+Fix: keep `-fa on`. Do not turn it off together with `--cache-type-v q4_0`.
+
+## Out of memory while loading
+
+Symptom: the process is killed, or the server reports a failed buffer
+allocation.
+
+Cause: the model, the ngram shard and the KV cache do not fit in 15.92 GiB of
+VRAM plus available RAM.
+
+Fix: move more expert layers to the CPU. Raise `--n-cpu-moe` one step at a time.
+Each step moves one layer of expert weights out of VRAM.
+
+Second fix: lower `-c`. The KV cache scales linearly with context. Compute the
+new size before you change it.
+
+## The machine becomes unresponsive during load
+
+Symptom: the desktop stutters, and the load takes a long time.
+
+Cause: `--load-mode mmap` lets the kernel evict model pages. With 30 GiB of RAM
+and zram swap, the kernel spends time compressing and switching pages.
+
+Fix: raise `--n-cpu-moe` or lower `-c` so the working set is smaller than RAM.
+Do not switch to `--load-mode mlock`, because the model does not fit in RAM and
+the allocation will fail.
+
+## `--lazy-mode on` is rejected
+
+Symptom: startup fails with a message about mmap.
+
+Cause: lazy mode requires memory mapping, and another load mode disables it.
+
+Fix: keep `--load-mode mmap`. Do not combine `--lazy-mode on` with
+`--load-mode none` or `--load-mode dio`.
+
+## Prompt processing is very slow
+
+Symptom: a long prompt takes minutes before the first output token.
+
+Cause: `-ub 64` limits the physical batch to 64 tokens. With `-b 2048` the
+server needs 32 passes for each 2048-token chunk.
+
+Fix: raise `-ub`, for example to `256` or `512`, and watch VRAM. The low value
+was chosen to keep peak memory down, not for speed.
+
+## Every request is slow, even with the same prompt
+
+Symptom: repeating a prompt costs the same time as the first run.
+
+Cause: `--cache-ram 0` disables the prompt cache. The server reprocesses the
+prompt each time.
+
+Fix: this is intended. To allow reuse, set a limit such as `--cache-ram 2048`,
+which costs RAM. Confirm the machine has room first.
+
+## `--ple` does not load the n-gram file
+
+Symptom: startup reports a shard or tensor mismatch, or the server stops while
+trying to find the second shard.
+
+Cause: in this revision `--ple` is a shard loader, not a per-layer embedding
+switch. The file must be the n-gram table that matches the model, which is the
+one file shard 2 contributes. The metadata of shard 1 declares
+`split.count = 2` and 912 tensors total, of which 911 are in shard 1.
+
+Fix: confirm the file name and that the repository revision matches the model
+shard. Check that `FILE_NGRAM` in `config/models.env` points at
+`ngram/Qwen4-35B-A3B-ngram-BF16.gguf` and not at a partial download.
+`scripts/fetch-models.sh` compares the file size with the server, so a truncated
+table is caught before the server starts.
+
+## A download produced a small HTML file
+
+Symptom: a file in `models/` is a few kilobytes and does not start with `GGUF`.
+
+Cause: a gated repository returned a login page instead of the file.
+
+Fix: export `HF_TOKEN` and run `scripts/fetch-models.sh` again. The script
+deletes a file that fails the magic check and then resumes or restarts it,
+depending on the size.
+
+## The n-gram table thrashes against RAM
+
+Symptom: the machine swaps heavily once the server starts, and the load never
+settles.
+
+Cause: the BF16 n-gram table is 38.15 GiB, which is larger than the 30 GiB of
+RAM. `--lazy-mode on` keeps it memory-mapped and reads rows on demand, but the
+page cache still competes with the expert weights that `--n-cpu-moe 40` keeps
+resident.
+
+Fix: switch to the Q8_0 table at 20.27 GiB. Change `FILE_NGRAM` in
+`config/models.env` to `ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf` and delete the
+BF16 file. The model card reports that the table type changes neither VRAM use
+nor speed, but that the Q8_0 table was not benchmarked.
+
+## The server is not reachable at port 8080
+
+Symptom: `curl` to `http://127.0.0.1:8080` is refused, although the server
+started.
+
+Cause: the default port in this revision is 9931, not the 8080 of older
+releases. `common/common.h` line 653 sets `int32_t port = 9931;`. The command
+does not pass `--port`, so the server uses that default.
+
+Fix: read the port from the startup log, which prints the full URL, or pin the
+port:
+
+```sh
+./scripts/run-llama-server.sh --port 8080
+```
+
+## The server warns about tensor overrides with mmap
+
+Symptom: `tensor overrides to CPU are used with mmap enabled - consider using
+--load-mode none for better performance`.
+
+Cause: `-ot per_layer_token_embd=CPU` puts a tensor in system memory while
+`--load-mode mmap` maps the files. The combination costs some performance
+because that tensor cannot be mapped straight through.
+
+Fix: keep it. `--load-mode none` would break `--lazy-mode on`, which requires
+mmap, and the 38.15 GiB table would then have to be resident. The warning is
+informational.
+
+## The server warns about unused blk.40 tensors
+
+Symptom: `model has unused tensor blk.40.attn_k.weight ... -- ignoring`.
+
+Cause: layer 40 is the MTP layer, and llama.cpp loads it only for speculative
+decoding.
+
+Fix: nothing. The tensors are ignored by design. To use them, add
+`--spec-type draft-mtp`, which also adds 0.57 GiB of KV cache at 1M context.
+
+## The server is not reachable from another machine
+
+Symptom: `curl` to the port works locally but not from elsewhere.
+
+Cause: the command does not set `--host`, so the server binds `127.0.0.1`.
+
+Fix: `./scripts/run-llama-server.sh --host 0.0.0.0`. The server sets no API key
+by default either, so only do this on a trusted network.
