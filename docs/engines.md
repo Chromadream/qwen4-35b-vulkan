@@ -44,28 +44,77 @@ sampling, warmup discarded.
 Prefill at 262144 context runs from 545 tok/s at 1k tokens to 712 at 4k and 602 at
 32k. Peak VRAM is 14.5 GiB of the card's 15.92.
 
-## Not yet measured: vLLM and SGLang
+## Measured: vLLM, which does not fit
 
-Both need ROCm, and ROCm is not installed on this machine. It is a set of Arch
-packages, so installing it needs a password, which is the only reason these two
-columns are empty.
+The vLLM attempt ran end to end on this machine and stopped on host memory. It is
+not a matter of flags: the two that would have worked around it are refused.
 
-What is known before running them, from their own documentation:
+| Gate | Result |
+| --- | --- |
+| ROCm 10.2 user-space installed | passed |
+| `rocminfo` reports `gfx1200` | passed, `AMD Radeon RX 9060 XT`, 15.92 GiB |
+| vLLM with a ROCm build of torch | passed, `0.35.0rc1.dev376`, torch `2.14.0+rocm10.1.0` |
+| 42.58 GiB checkpoint downloaded | passed, 23.50 GiB W4A16 plus 19.07 GiB FP8 PLE |
+| Architecture recognised | passed, `Qwen4MoeForConditionalGeneration` with `ple_layer_ids: [2]` |
+| DFlash2 draft | failed: "Qwen4Exp speculative decoding supports only its native MTP checkpoint and linear n-gram proposers" |
+| PLE table on disk | failed: "disk_offload requires a Qwen4Exp model on CUDA or XPU" |
+| PLE table in host RAM | failed: `hipErrorOutOfMemory` allocating 19.07 GiB pinned |
 
-| | vLLM | SGLang |
+Two detection bugs had to be fixed first, and both are recorded in
+`scripts/vllm-serve.py`: `torch.cuda.device_count()` returns 0 until
+`torch.cuda.init()` runs, and `amdsmi` reports no GPUs if HIP was initialized
+before its library loaded. Neither is a vLLM bug; both are this machine.
+
+The decisive arithmetic:
+
+| | Needs | Has |
 | --- | --- | --- |
-| Install size | about 10 GiB of Python packages | about 12 GiB plus a compiled sgl-kernel |
-| Checkpoint | 42.6 GiB, W4A16 with an FP8 PLE table | 56 GiB FP8, or 106 GiB BF16 |
-| PLE table | 19.5 GiB in host RAM, or disk with `disk_offload` | 19 GiB in host RAM, or file-backed for BF16 |
-| Weights offload | about 8 GiB of experts out of 23 GiB | at least 21 GiB of 37 GiB |
-| Host RAM available | about 22 GiB | about 22 GiB |
-| Card support | `gfx1200` listed for the RX 9000 series | CDNA and gfx1151 recipes only |
+| Pinned host memory for the PLE table | 19.07 GiB | |
+| Host memory for the experts that do not fit in VRAM | about 11 GiB | |
+| Total | about 30 GiB | 22 GiB available of 30 GiB |
 
-The arithmetic does not close without the PLE table moving off host RAM. vLLM
-documents a disk mode for that and restricts it to `Qwen4Exp` checkpoints on CUDA;
-this checkpoint is `Qwen4Moe`, so the disk mode may refuse to start. SGLang
-documents a file-backed PLE mode for the BF16 checkpoint, which needs 106 GiB on
-disk and 68 GiB of weights in 15.92 GiB of VRAM.
+The table alone takes 87% of the free RAM. `ulimit -l` is 8 MiB on this machine,
+which pinned allocations of that size also run into.
+
+So the answer for vLLM here is no, and the reason is the n-gram table, not the
+card. A machine with about 48 GiB of RAM would change that; so would CUDA, where
+the table can stay on disk.
+
+## Measured: SGLang, which cannot build for this card
+
+SGLang's attempt stopped earlier than vLLM's, at its own kernel build.
+
+| Gate | Result |
+| --- | --- |
+| ROCm 10.2 user-space installed | passed |
+| `rocminfo` reports `gfx1200` | passed |
+| torch for ROCm in a venv | passed, `2.14.0+rocm10.1.0`, CPython 3.14 |
+| SGLang source at the Qwen4 ref | passed |
+| `sgl-kernel` builds for this card | **failed** |
+| Checkpoint, server, measurement | not reached |
+
+`sgl-kernel`'s ROCm build says it in one line and exits 1:
+
+```
+Warning: Unsupported GPU architecture detected 'gfx1200'.
+Expected 'gfx942', 'gfx950', or 'gfx1250'.
+```
+
+It installs nothing, so `import sgl_kernel` fails and the server cannot start.
+Those three targets are CDNA: MI300, MI350 and a newer Instinct part. RDNA4 is
+not among them, and SGLang's AMD documentation covers Instinct parts plus the
+gfx1151 RDNA3.5 iGPU.
+
+The memory problem sits behind that gate and is larger than vLLM's:
+
+| Checkpoint | Weights | PLE table | Why it does not fit |
+| --- | --- | --- | --- |
+| BF16 | about 68 GiB | 38 GiB, can be file-backed | 68 GiB of weights against 15.92 GiB of VRAM |
+| FP8 | about 37 GiB | 19 GiB in unified memory | 21 GiB of weights offloaded beside a 19 GiB table, in 22 GiB of free RAM |
+| NVFP4 | about 25 GiB | 19 GiB on the GPU | needs Blackwell |
+
+So SGLang fails on two counts on this machine, and the first one is not a memory
+matter at all.
 
 ## How the two attempts are structured
 
