@@ -73,6 +73,23 @@ measurements are in [docs/tuning.md](docs/tuning.md), with the raw rows in
 [docs/throughput-262k.csv](docs/throughput-262k.csv). The one-shot test is in
 [docs/setup.md](docs/setup.md).
 
+## The other two engines
+
+vLLM and SGLang both support this model natively, including the n-gram table and
+DFlash2. Both need ROCm, which is not installed here, and both need more host
+memory for the n-gram table than this machine has. Two branches hold the work, so
+the swap can be reviewed on its own:
+
+| Branch | Engine | State |
+| --- | --- | --- |
+| `feat/vllm-engine` | vLLM 0.34 on ROCm | scripts and documentation written; no measurement yet, ROCm install pending |
+| `feat/sglang-engine` | SGLang on ROCm | scripts and documentation written; no measurement yet, and this card is outside SGLang's AMD recipes |
+
+Neither is merged. [docs/engines.md](docs/engines.md) has what each engine
+supports, the memory arithmetic behind the attempt, and the measured llama.cpp
+numbers they have to beat: 41.5 tokens per second on prose, 602 to 712 tokens per
+second prefill, at 262144 context.
+
 ## Steps
 
 Run these in order.
