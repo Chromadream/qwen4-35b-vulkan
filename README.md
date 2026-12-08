@@ -75,20 +75,28 @@ measurements are in [docs/tuning.md](docs/tuning.md), with the raw rows in
 
 ## The other two engines
 
-vLLM and SGLang both support this model natively, including the n-gram table and
-DFlash2. Both need ROCm, which is not installed here, and both need more host
-memory for the n-gram table than this machine has. Two branches hold the work, so
-the swap can be reviewed on its own:
+vLLM and SGLang both support this model natively, including the n-gram table.
+Both were attempted on this machine, and neither runs. The work is on two
+branches, unmerged:
 
-| Branch | Engine | State |
+| Branch | Engine | Outcome |
 | --- | --- | --- |
-| `feat/vllm-engine` | vLLM 0.34 on ROCm | scripts and documentation written; no measurement yet, ROCm install pending |
-| `feat/sglang-engine` | SGLang on ROCm | scripts and documentation written; no measurement yet, and this card is outside SGLang's AMD recipes |
+| `feat/vllm-engine` | vLLM 0.34/0.35 on ROCm 10.2 | loads the checkpoint, stops on host memory |
+| `feat/sglang-engine` | SGLang on ROCm 10.2 | stops at the kernel build, which refuses `gfx1200` |
 
-Neither is merged. [docs/engines.md](docs/engines.md) has what each engine
-supports, the memory arithmetic behind the attempt, and the measured llama.cpp
-numbers they have to beat: 41.5 tokens per second on prose, 602 to 712 tokens per
-second prefill, at 262144 context.
+vLLM needs 19.07 GiB of pinned host memory for the n-gram table against 22 GiB
+available, and the two flags that would avoid it are refused: `disk_offload` is
+CUDA-only for Qwen4, and a DFlash2 draft is not supported for this model at all.
+SGLang stops earlier, with `Unsupported GPU architecture detected 'gfx1200'.
+Expected 'gfx942', 'gfx950', or 'gfx1250'`.
+
+Both failures come back to the same thing: the 19 to 38 GiB n-gram table. This
+repository's llama.cpp setup runs the same model on the same card because it
+memory-maps that table from disk and reads one row per token.
+
+[docs/engines.md](docs/engines.md) compares all three with the gate tables and
+the arithmetic, and the numbers the two engines would have had to beat: 41.5
+tokens per second on prose, 602 to 712 prefill, at 262144 context.
 
 ## Steps
 
