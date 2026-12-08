@@ -76,19 +76,16 @@ measurements are in [docs/tuning.md](docs/tuning.md), with the raw rows in
 ## The other two engines
 
 vLLM and SGLang both support this model natively, including the n-gram table.
-Both were attempted on this machine, and neither runs. The work is on two
-branches, unmerged:
+Both were attempted on this machine, and neither runs.
 
-| Branch | Engine | Outcome |
-| --- | --- | --- |
-| `feat/vllm-engine` | vLLM 0.34/0.35 on ROCm 10.2 | loads the checkpoint, stops on host memory |
-| `feat/sglang-engine` | SGLang on ROCm 10.2 | stops at the kernel build, which refuses `gfx1200` |
+vLLM loads the checkpoint and stops on host memory. The FP8 PLE table needs
+19.07 GiB of pinned host memory against 22 GiB available, and the two flags that
+would avoid it are refused: `disk_offload` is CUDA-only for Qwen4, and a DFlash2
+draft is not supported for this model at all.
 
-vLLM needs 19.07 GiB of pinned host memory for the n-gram table against 22 GiB
-available, and the two flags that would avoid it are refused: `disk_offload` is
-CUDA-only for Qwen4, and a DFlash2 draft is not supported for this model at all.
-SGLang stops earlier, with `Unsupported GPU architecture detected 'gfx1200'.
-Expected 'gfx942', 'gfx950', or 'gfx1250'`.
+SGLang stops earlier, at its kernel build, with `Unsupported GPU architecture
+detected 'gfx1200'. Expected 'gfx942', 'gfx950', or 'gfx1250'`. Those targets are
+all CDNA, so `sgl-kernel` installs nothing here and the server cannot start.
 
 Both failures come back to the same thing: the 19 to 38 GiB n-gram table. This
 repository's llama.cpp setup runs the same model on the same card because it

@@ -24,7 +24,7 @@ table, the speculative draft, and the platform.
 | MTP head | `--spec-type draft-mtp`, in the weights file | `"method": "mtp"` | `NEXTN` |
 | MoE experts partly on CPU | `--n-cpu-moe` plus a VRAM expert cache | `--offload-backend prefetch`, whole layers | paged experts, experimental, CUDA only |
 | This GPU | Vulkan, working | ROCm, `gfx1200` listed as supported | ROCm recipes target CDNA and gfx1151 only |
-| Context in practice | 262144 | 262144 if the memory closes | not attempted |
+| Context in practice | 262144 | never reached | never reached |
 
 ## Measured: llama.cpp
 
@@ -60,10 +60,15 @@ not a matter of flags: the two that would have worked around it are refused.
 | PLE table on disk | failed: "disk_offload requires a Qwen4Exp model on CUDA or XPU" |
 | PLE table in host RAM | failed: `hipErrorOutOfMemory` allocating 19.07 GiB pinned |
 
-Two detection bugs had to be fixed first, and both are recorded in
-`scripts/vllm-serve.py`: `torch.cuda.device_count()` returns 0 until
-`torch.cuda.init()` runs, and `amdsmi` reports no GPUs if HIP was initialized
-before its library loaded. Neither is a vLLM bug; both are this machine.
+Two detection bugs had to be fixed first, and neither is a vLLM bug:
+
+- `torch.cuda.device_count()` returns 0 until `torch.cuda.init()` runs, and vLLM
+  infers its platform from that count, so it reports "Failed to infer device
+  type". Calling `torch.cuda.init()` first fixes it, and a matmul on the device
+  then works.
+- `amdsmi` reports no AMD GPUs if HIP was initialized before its library loaded.
+  vLLM's ROCm platform plugin asks amdsmi, so with that order it falls back to
+  `UnspecifiedPlatform`. Importing `amdsmi` before torch fixes it.
 
 The decisive arithmetic:
 
@@ -116,20 +121,25 @@ The memory problem sits behind that gate and is larger than vLLM's:
 So SGLang fails on two counts on this machine, and the first one is not a memory
 matter at all.
 
-## How the two attempts are structured
+## What the attempts established
 
-Each has its own branch, so the swap is complete and reviewable on its own:
+The two engine branches were deleted once the results were written down here. What
+outlived them is knowledge that cost real time to find, recorded so the next
+attempt does not pay for it again:
 
-| Branch | Engine | What it contains |
-| --- | --- | --- |
-| `feat/vllm-engine` | vLLM | ROCm install, venv, checkpoint fetch, preflight with the memory arithmetic, launch command, `docs/vllm.md` |
-| `feat/sglang-engine` | SGLang | sgl-kernel build at the Qwen4 ref, launch command, preflight, `docs/sglang.md` |
+- The vLLM ROCm wheel pins torch to a ROCm build and requires an `amd-aiter`
+  version that only the ROCm index publishes. With PyPI as the extra index, uv
+  resolves the CUDA wheels and then reports `amd-aiter` as unsatisfiable. The
+  ROCm index has to be the extra index, and the wheels are development builds, so
+  `--prerelease=allow` is required.
+- The ROCm torch wheels for this stack are CPython 3.14 only. The pytorch index
+  stops at `cp311` for ROCm 10.1, so a 3.12 environment cannot get a ROCm torch.
+- vLLM's `disk_offload`, the one flag that would put the n-gram table back on
+  disk, is restricted to `Qwen4Exp` checkpoints on CUDA or XPU.
+- `sgl-kernel`'s ROCm build lists its supported targets in the failure itself:
+  `gfx942`, `gfx950`, `gfx1250`. Anything else is refused before compiling.
 
-Each branch keeps the llama.cpp path in the tree, because it is the baseline the
-swap has to beat. Each branch carries a gate table that records the first step
-that failed, with the message, if a step fails.
-
-## How the comparison will be made
+## How a comparison is measured
 
 `scripts/compare-engines.py` times any OpenAI-compatible endpoint from the client
 side, because llama-server reports its own timings object and the other two do
@@ -138,9 +148,11 @@ rate from the stream itself, so every engine is measured the same way.
 
 The protocol matches what produced the llama.cpp rows above: 262144 context,
 one request at a time, greedy sampling, a discarded warmup, a 609-token prose
-prompt and a 481-token repeated prompt, two repeats each.
+prompt and a 481-token repeated prompt, two repeats each. The client timer exists
+because only llama-server reports a `timings` object; the other two do not, so a
+server-side figure cannot be compared across engines.
 
-The comparison is honest only if it holds these constant across engines:
+A comparison is honest only if it holds these constant across engines:
 
 - the same prompt, built by `scripts/measure-spec.sh` and reused
 - the same context length, which may force a lower value on vLLM and SGLang
