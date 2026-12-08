@@ -122,6 +122,11 @@ That gives 5760 bytes per token, and these totals:
 At `f16` the same 1M context needs 20.00 GiB, which does not fit next to the
 weights on this card. That is why the launch command quantizes the cache.
 
+A speculative decoding draft adds a second KV cache at the same context size.
+The DFlash2 draft has 5 layers, 2 KV heads and head dimensions of 128, which is
+5120 bytes per token: 1.37 GiB at 262144 and 5.4 GiB at 1048576. The MTP layer
+is cheaper because it lives inside the weights file and adds only its own layer.
+
 ## Where the memory goes
 
 The weights are 14.46 GiB of tensor data, but not all of it goes to VRAM.

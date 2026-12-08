@@ -15,16 +15,26 @@ that split is the point of the repository.
 | Memory | Holds | Size |
 | --- | --- | --- |
 | VRAM | Dense path: attention, SSM, shared experts, indexer, output head | 1.82 GiB |
-| VRAM | MoE expert cache, `--moe-cache-mib 2200` | 2.20 GiB |
-| VRAM | KV cache at 1M context, `q4_0` | 5.62 GiB |
+| VRAM | MoE expert cache, `--moe-cache-mib 6000` | 5.86 GiB |
+| VRAM | KV cache at 262144 context, `q4_0` | 1.41 GiB |
 | VRAM | Vulkan compute buffers at `-ub 1024` | 5.06 GiB |
 | System RAM | Routed experts for all 40 layers, `--n-cpu-moe 40` | 11.70 GiB |
 | System RAM | Token embedding, which llama.cpp treats as an input layer | 0.95 GiB |
 | System RAM | Multimodal projector, kept on the CPU by `--no-mmproj-offload` | 0.84 GiB |
 | Disk, memory-mapped | N-gram table, rows read on demand | 38.15 GiB |
 
-Measured while serving: **14.70 GiB of the card's 15.92 GiB**, and a server
-process residing at **16.16 GiB of system RAM**.
+Measured while serving: **14.71 GiB of the card's 15.92 GiB**, and a server
+process residing at about **16 GiB of system RAM**.
+
+The context and the expert cache trade against each other, and the exchange rate
+is measured rather than assumed. At 262144 context the KV cache is 1.41 GiB
+instead of 5.62, and the 4 GiB that frees buys a bigger expert cache, which is
+what decode speed follows. Measured on a prose prompt with the MTP draft:
+
+| `-c` | Expert cache | Decode |
+| --- | --- | --- |
+| 1048576 | 3000 MiB | 31.5 tok/s |
+| 262144 | 6500 MiB | 44.4 tok/s |
 
 So the requirement is a 16 GB card plus about 16 GiB of RAM plus 54 GiB of disk,
 not a 16 GB card on its own. A machine with less system RAM can still run it,
@@ -46,17 +56,21 @@ downloaded, and the server answered a real request.
 | `llama-server` | built, `v1.1.1-dev`, build 12977, Vulkan backend |
 | Vulkan device | `Vulkan0`, AMD Radeon RX 9060 XT |
 | Weights | 14.47 GiB of tensor data, split between VRAM and system RAM (above) |
+| MTP layer | current (`6c9edd5e`), refreshed with `scripts/patch-mtp.sh` |
+| DFlash2 draft | 0.40 GiB, Q8_0, measured and not the default (see tuning.md) |
 | n-gram table | 38.15 GiB |
 | Projector | 0.84 GiB, `mmproj-F16.gguf` from the unsloth repository |
-| Expert routing | `--n-cpu-moe 40 --moe-cache-mib 2200 --ub 1024` |
-| Decode | 31.2 tokens per second |
-| Prefill | 549 to 756 tokens per second, depending on prompt length |
-| First turn in Pi | 50 seconds for a 19645-token prompt |
+| Context | `-c 262144` |
+| Expert routing | `--n-cpu-moe 40 --moe-cache-mib 6000 --ub 1024` |
+| Speculative decoding | `mtp`, 0.52 acceptance on prose and 1.00 on repeated text |
+| Decode | 41.5 tokens per second on prose, 71 to 75 on repeated text |
+| Prefill | 545 to 712 tokens per second, depending on prompt length |
 | One-shot test | `demos/tic-tac-toe.html`, no white color, game logic verified |
 
 The build number 12977 answers the `b12974` or newer requirement. See
-[docs/build.md](docs/build.md). The routing measurements are in
-[docs/tuning.md](docs/tuning.md), and the one-shot test is in
+[docs/build.md](docs/build.md). The routing and speculative decoding
+measurements are in [docs/tuning.md](docs/tuning.md), with the raw rows in
+[docs/throughput-262k.csv](docs/throughput-262k.csv). The one-shot test is in
 [docs/setup.md](docs/setup.md).
 
 ## Steps
@@ -70,13 +84,18 @@ Run these in order.
 # 2. Build llama-server with the Vulkan backend.
 ./scripts/build-llama.sh
 
-# 3. Download the models. Resumes where it stopped.
+# 3. Download the models. Resumes where it stopped. About 54 GiB, including
+#    the 0.40 GiB DFlash2 draft.
 ./scripts/fetch-models.sh
 
-# 4. Check everything before you start the server.
+# 4. Refresh the MTP layer if the weights were downloaded before 2026-12-07.
+#    Idempotent: a current file is reported and left alone.
+./scripts/patch-mtp.sh
+
+# 5. Check everything before you start the server.
 ./scripts/preflight.sh
 
-# 5. Start the server.
+# 6. Start the server.
 ./scripts/run-llama-server.sh
 ```
 
@@ -102,16 +121,20 @@ See [docs/opencode.md](docs/opencode.md).
 ## Layout
 
 ```
-config/models.env            repositories, file names, llama.cpp revision
+config/models.env            repositories, file names, context, speculative mode
 opencode.jsonc               OpenCode provider and model definition
 scripts/setup-deps.sh        check and install build dependencies
 scripts/build-llama.sh       build llama-server from llama.cpp
 scripts/fetch-models.sh      download the GGUF files from Hugging Face
+scripts/patch-mtp.sh         refresh the MTP layer in the weights file
 scripts/preflight.sh         verify binary, Vulkan device, files, memory budget
 scripts/kv-budget.py         read GGUF metadata and compute the KV cache size
 scripts/tune-moe.sh          sweep expert routing and report VRAM and speed
-scripts/measure-throughput.sh  measure prefill and decode, write the CSV
-docs/throughput.csv          the measured rows behind docs/throughput.md
+scripts/measure-throughput.sh  measure prefill and decode against the cache
+scripts/measure-spec.sh      compare speculative methods and cache sizes
+scripts/compare-engines.py   time any OpenAI-compatible endpoint from the client
+docs/throughput.csv          the 1M rows behind docs/throughput.md
+docs/throughput-262k.csv     the speculative decoding rows at 262144
 scripts/audit-html.py        check a generated page in Chrome for white colors
 scripts/opencode.sh          start the server, then open OpenCode
 scripts/run-llama-server.sh  the launch command
@@ -128,9 +151,10 @@ vendor/                      the llama.cpp checkout and build
 | [docs/setup.md](docs/setup.md) | What was found, what was done, what is left |
 | [docs/hardware.md](docs/hardware.md) | CPU, GPU, memory, disk, and the memory budget |
 | [docs/flags.md](docs/flags.md) | Every flag in the launch command, with verified meaning |
-| [docs/models.md](docs/models.md) | The three files, their two repositories, and how llama.cpp loads them |
+| [docs/models.md](docs/models.md) | The four files, their three repositories, and how llama.cpp loads them |
 | [docs/build.md](docs/build.md) | The build number, why llama.cpp v1.1.1, and how to build it |
-| [docs/tuning.md](docs/tuning.md) | Filling the spare VRAM with the MoE expert cache, and the 1M KV cache measurements |
+| [docs/tuning.md](docs/tuning.md) | What filled the spare VRAM, and what speculative decoding accepts |
+| [docs/engines.md](docs/engines.md) | llama.cpp against vLLM and SGLang on this machine, with the results of each attempt |
 | [docs/throughput.md](docs/throughput.md) | Prefill and decode throughput, and how speed falls with context depth |
 | [docs/opencode.md](docs/opencode.md) | Driving this server from OpenCode, with no global install |
 | [docs/pi.md](docs/pi.md) | Registering the model in Pi, and what a turn actually costs |

@@ -85,7 +85,7 @@ Why the settings that are not obvious:
 | `compatibility.reasoningField` | llama-server streams thinking tokens in `reasoning_content`. |
 | `compatibility.maxTokensField` | Pins `max_tokens`, which llama-server accepts, instead of the `max_completion_tokens` default that OpenCode picks for unknown providers. |
 | `apiKey` literal | llama-server sets no API key unless started with `--api-key`, but a placeholder avoids clients that reject an empty key. It is not a secret. |
-| `limit.context: 1048576` | The context the server is started with. |
+| `limit.context: 262144` | The context the server is started with (`CTX` in `config/models.env`). |
 
 ## Checking that it works
 

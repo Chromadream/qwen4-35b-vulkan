@@ -1,10 +1,12 @@
 # Model files
 
-The launch command needs three files. Two come from
-[`ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF`](https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF)
-and the multimodal projector comes from
-[`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF).
-Both repositories are public and the license is Apache 2.0.
+The launch command needs four files. Two come from
+[`ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF`](https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF),
+the multimodal projector comes from
+[`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF),
+and the speculative decoding draft comes from
+[`foobarbif/Qwen4-35B-A3B-DFlash2-GGUF`](https://huggingface.co/foobarbif/Qwen4-35B-A3B-DFlash2-GGUF).
+Every repository is public and the license is Apache 2.0.
 
 ## What the model is
 
@@ -33,6 +35,7 @@ the 10 sparse-attention layers keep a KV cache. See
 | `Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf` | ISTA-DASLab | 14.47 GiB | Shard 1, the model weights |
 | `ngram/Qwen4-35B-A3B-ngram-BF16.gguf` | ISTA-DASLab | 38.15 GiB | Shard 2, the n-gram table |
 | `mmproj-F16.gguf` | unsloth | 0.84 GiB | Multimodal projector |
+| `dflash2-Qwen4-35B-A3B-Q8_0.gguf` | foobarbif | 0.40 GiB | DFlash2 draft for speculative decoding |
 
 Total download is about 54 GiB. `df -h /` showed 390 GiB free at audit time, so
 the download and the build fit without cleanup.
@@ -50,6 +53,41 @@ bytes of metadata.
 
 All three are 16-bit projectors, and `--no-mmproj-offload` keeps whichever one
 you use on the CPU.
+
+## The DFlash2 draft
+
+The draft is not part of the model. It is a 395M-parameter block-diffusion model
+trained against Qwen4-35B-A3B, published by `RadixArk` as safetensors and
+converted to GGUF by the `foobarbif` repository. Its metadata says what it is:
+
+| Key | Value |
+| --- | --- |
+| `general.architecture` | `dflash` |
+| `dflash.block_size` | 8, one anchor token plus 7 proposals |
+| `dflash.block_count` | 5 causal GQA layers |
+| `dflash.target_layers` | `[20, 24, 28, 32, 36]` |
+| `dflash.attention.sliding_window` | 2048 |
+| `dflash.selector_rank`, `dflash.selector_top_k` | 256, 16, which make it DFlash2 rather than DFlash |
+
+The five target layers are the ones whose hidden states the draft reads. That is
+why the draft has to be trained per target model and cannot be swapped for a
+draft built for another one.
+
+The repository holds three conversions. Q8_0 is the default and the size in the
+table above; BF16 is 801,484,832 bytes and measured the same acceptance as Q8_0
+to five decimal places on the same prompt, so the smaller file is the one to
+keep. There is also a Q4_K_M at 240 MB.
+
+## How the draft loads
+
+`-md` loads it as a second model, and `--spec-type draft-dflash2` picks the
+implementation. The draft gets its own context at the target's context size, so
+it allocates its own KV cache: 5120 bytes per token, which is 1.37 GiB at
+262144.
+
+The MTP layer inside shard 1 is the alternative and needs no extra file.
+`--spec-type draft-mtp` uses it. `config/models.env` defaults to MTP because it
+accepts twice as much of what it proposes on prose. See [tuning.md](tuning.md).
 
 ## The projector
 

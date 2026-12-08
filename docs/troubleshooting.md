@@ -192,8 +192,48 @@ Symptom: `model has unused tensor blk.40.attn_k.weight ... -- ignoring`.
 Cause: layer 40 is the MTP layer, and llama.cpp loads it only for speculative
 decoding.
 
-Fix: nothing. The tensors are ignored by design. To use them, add
-`--spec-type draft-mtp`, which also adds 0.57 GiB of KV cache at 1M context.
+Fix: nothing. The tensors are ignored by design. The launch command now passes
+`--spec-type draft-mtp`, so the warning is gone; if you pass `SPEC=off`, it
+returns.
+
+## Speculative decoding makes generation slower
+
+Symptom: with a draft loaded, decode is slower than with `SPEC=off`, and the
+server log shows a low acceptance:
+
+```
+slot print_timing: id 0 | task 0 | draft acceptance = 0.11765 (110 accepted / 935 generated), mean len = 1.82
+```
+
+Cause: the draft proposes tokens the target rejects, and every proposal is
+verified in one batch that fetches experts for all of them. Low acceptance on a
+memory-bound MoE costs more than it saves.
+
+Two things to try, in order.
+
+1. Raise `--moe-cache-mib`. At 262144 context, MTP on prose measured 23.0 tok/s
+   with a 2200 MiB cache and 41.5 with 6000. The same draft, same acceptance,
+   different result, because the cache absorbs the wider expert traffic.
+2. Change the draft. On prose, DFlash2 accepts 0.12 of a 7-token block, MTP
+   accepts 0.52. `SPEC=mtp` is the default for that reason. If you want the
+   DFlash2 draft anyway, `SPEC=dflash2 DRAFT_N_MAX=3` accepts 0.35, which is
+   about break-even.
+
+The full comparison is in [tuning.md](tuning.md).
+
+## The DFlash2 draft needs more VRAM than expected
+
+Symptom: after enabling `SPEC=dflash2`, the server fails to allocate, or the
+machine slows down while a long context is in use.
+
+Cause: llama.cpp creates the draft context at the target's context size
+(`cparams.n_ctx = llama_n_ctx(ctx_tgt)`), so the draft allocates its own KV
+cache: 5120 bytes per token at bf16, which is 1.37 GiB at 262144 and 5.4 GiB at
+1048576.
+
+Fix, in order of preference: lower `CTX`, lower `MOE_CACHE_MIB`, or set
+`DRAFT_CACHE_TYPE=q4_0`, which cuts the draft cache to about a quarter.
+`scripts/preflight.sh` prints the draft cache size before you start.
 
 ## The server is not reachable from another machine
 

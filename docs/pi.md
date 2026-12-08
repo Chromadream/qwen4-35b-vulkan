@@ -29,7 +29,7 @@ compatible endpoints. The file did not exist before, so nothing was overwritten.
           "name": "Qwen4 35B A3B (IQ3_XXS)",
           "input": ["text", "image"],
           "reasoning": true,
-          "contextWindow": 524288,
+          "contextWindow": 262144,
           "maxTokens": 32768,
           "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
           "samplingParams": { "temperature": 1.0, "top_p": 0.95, "top_k": 20 },
@@ -66,7 +66,7 @@ instead. That keeps `scripts/run-llama-server.sh` and all the tuning intact.
 | `supportsUsageInStreaming` | llama-server implements `stream_options.include_usage`, so streamed token counts are real. |
 | `supportsReasoningEffort` | Verified: a request with `reasoning_effort: high` returned 200 with `reasoning_content` populated. |
 | `input` includes `image` | The multimodal projector is loaded, so the endpoint accepts images. |
-| `contextWindow: 524288` | A deliberate understatement of the 1M the server was started with. See the latency note below. |
+| `contextWindow: 262144` | The context the server is started with. See the latency note below for why a smaller value may suit interactive use. |
 | `maxTokens: 32768` | Room for long reasoning without approaching the server limit. |
 | `thinkingLevelMap` | Maps Pi's seven levels onto the four the model accepts. `minimal` becomes `low` and `max` becomes `xhigh` rather than being dropped. |
 
@@ -143,20 +143,22 @@ Expect the first turn of a session to take around 50 seconds, because Pi's
 system prompt and tool schemas come to about 19.6k tokens. Later turns are
 cheap: they reuse the prefix and process only what changed.
 
-## Why 512k and not 1M
+## Why 262144, and when to declare less
 
-The server was started with `-c 1048576`, and the model does support it. But Pi
-budgets its compaction against `contextWindow`, so declaring the full million
-means Pi will rarely compact, and a conversation that grows large pays a prefill
-cost that grows with it. At the measured 657 tokens per second on a 30k-token
-prompt, a full 512k prompt would take roughly thirteen minutes before the first
-output token.
+The server is started with `-c 262144`, so that is the honest number to declare.
+Pi budgets its compaction against `contextWindow`, so declaring more than the
+server can hold produces requests the server rejects, and declaring much less
+makes Pi compact earlier than it has to.
 
-524288 is the compromise: enough headroom for real work, while Pi still
-compacts before the arithmetic becomes hopeless. The more practical lever is
-context size for turn latency. Lower `contextWindow` to 32768 or 65536 for
-interactive use, and raise `--cache-ram` on the server so repeated prefixes are
-not reprocessed. See [throughput.md](throughput.md) for what the cache costs.
+The trade is prefill time. Measured prefill on this machine falls with depth:
+626 tokens per second at 1k, 795 at 4k, 745 at 16k and 649 at 32k. A prompt that
+really used the whole 262144 tokens would spend about ten minutes in prefill
+before the first output token.
+
+So the number to change first for interactive use is not the server, it is this
+field. 65536 keeps a long agent session inside one context while capping the
+worst-case turn at roughly two minutes. See [throughput.md](throughput.md) for
+the depth measurements.
 
 ## Removing it
 

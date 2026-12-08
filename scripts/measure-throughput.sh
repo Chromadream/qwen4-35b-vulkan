@@ -22,14 +22,26 @@ PREFILL_TOKENS="${PREFILL_TOKENS:-1024 4096 16384 32768}"
 DECODE_TOKENS="${DECODE_TOKENS:-256}"
 REPEATS="${REPEATS:-2}"
 
-# The configuration that fills the spare VRAM, used for the prefill ladder.
+# The configuration that fills the spare VRAM, used for the prefill ladder. At
+# 262144 context the KV cache is 1.41 GiB, so the cache can be much larger than
+# the 1M figures in docs/throughput.csv. See docs/throughput-262k.csv.
 LADDER_N="${LADDER_N:-40}"
-LADDER_CACHE="${LADDER_CACHE:-3700}"
+LADDER_CACHE="${LADDER_CACHE:-6000}"
 
-# Decode sweep participants, as "n_cpu_moe:cache_mib".
-DECODE_CONFIGS=("40:0" "40:1100" "40:2200" "40:3300" "32:0" "30:0")
+# Decode sweep participants, as "n_cpu_moe:cache_mib". The values bracket the
+# knee at 262144 context: no cache, the old 1M default, and two larger settings.
+DECODE_CONFIGS=(${DECODE_CONFIGS:-"40:0" "40:2200" "40:4000" "40:6000"})
 
-CSV="$PROJECT_ROOT/docs/throughput.csv"
+# Speculative decoding comes from config/models.env (SPEC) and belongs in
+# scripts/measure-spec.sh. This script varies the expert cache only.
+
+# The dataset is named after its context, so the 1M figures stay where the docs
+# refer to them.
+if ((CTX == 1048576)); then
+    CSV="$PROJECT_ROOT/docs/throughput.csv"
+else
+    CSV="$PROJECT_ROOT/docs/throughput-${CTX}.csv"
+fi
 WORK="$PROJECT_ROOT/logs"
 mkdir -p "$WORK"
 

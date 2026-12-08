@@ -9,7 +9,7 @@ set -uo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
 
 failures=0
-CTX="${CTX:-1048576}"
+CTX="${CTX:-262144}"
 CACHE_TYPE="${CACHE_TYPE:-q4_0}"
 
 ok()   { printf '  [ ok ] %s\n' "$*"; }
@@ -53,6 +53,31 @@ for pair in "FILE_WEIGHTS|$desc_weights" "FILE_NGRAM|$desc_ngram" "FILE_MMPROJ|$
         ok "$name ($(gib "$(stat -c%s "$path")") GiB, $desc)"
     fi
 done
+
+log "Speculative decoding: $SPEC"
+case "$SPEC" in
+    dflash2)
+        if [[ ! -f "$MODEL_DIR/$FILE_DRAFT" ]]; then
+            bad "missing $MODEL_DIR/$FILE_DRAFT (run scripts/fetch-models.sh)"
+        elif [[ "$(head -c 4 "$MODEL_DIR/$FILE_DRAFT")" != "GGUF" ]]; then
+            bad "$FILE_DRAFT is not a GGUF file"
+        else
+            ok "$FILE_DRAFT ($(gib "$(stat -c%s "$MODEL_DIR/$FILE_DRAFT")") GiB, DFlash2 draft)"
+        fi
+        # The draft context is created at the target's context size, so its KV
+        # cache scales with -c: 5120 bytes per token for this draft.
+        note "draft KV cache at $CTX tokens: $(gib $((5120 * CTX))) GiB"
+        ;;
+    mtp)
+        ok "the MTP layer in shard 1 needs no extra file"
+        ;;
+    off)
+        note "drafting is off; decode is slower on prompts the draft accepts"
+        ;;
+    *)
+        bad "unknown SPEC=$SPEC (expected dflash2, mtp or off)"
+        ;;
+esac
 
 log "Memory budget for $CTX tokens"
 if command -v python3 >/dev/null 2>&1 && [[ -f "$MODEL_DIR/$FILE_WEIGHTS" ]]; then

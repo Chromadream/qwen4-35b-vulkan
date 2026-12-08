@@ -158,3 +158,25 @@ so much.
 The script starts and stops the server itself, writes
 [throughput.csv](throughput.csv), and prints the table. It takes about six
 minutes. To shorten it, set `PREFILL_TOKENS="1024 4096"`.
+
+## The dataset after speculative decoding
+
+The rows above were measured at 1M context with no draft, on 2026-12-07. The
+launch command now runs at 262144 context, with a larger expert cache and the MTP
+draft, so its prefill and decode figures are different. They are in
+[throughput-262k.csv](throughput-262k.csv), which `scripts/measure-spec.sh`
+writes, and [tuning.md](tuning.md) explains what changed and why.
+
+For comparison, both at the same prose prompt:
+
+| Configuration | Prefill at 32k | Decode |
+| --- | --- | --- |
+| 1M context, cache 2200, no draft | 657 tok/s (1M dataset) | 25 tok/s |
+| 262144 context, cache 6000, MTP | 602 tok/s | 41.5 tok/s |
+
+Prefill got slightly slower and decode got much faster. The trade was deliberate:
+the KV cache that the smaller context frees goes to the expert cache, and the
+expert cache is what decode follows.
+
+The 1M rows stay here because the reasoning in the rest of this page depends on
+them, and because a machine with more VRAM can still use that configuration.

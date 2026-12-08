@@ -149,12 +149,32 @@ the cache; `scripts/run-llama-server.sh` then omits it. The full table is in
 
 ## Context and batching
 
-### `-c 1048576` (line 1630)
+### `-c 262144` (line 1630)
 
-Context size in tokens, which is 1M here. The source comment notes that an
-explicit value also disables automatic context reduction, so the server will
-not quietly shrink the context to fit memory. It will fail instead. Run
-`scripts/preflight.sh` to see the arithmetic before you start.
+Context size in tokens. The command used `1048576` before speculative decoding
+was added, and `-c` is now the flag that decides how much VRAM is left for the
+expert cache and the draft.
+
+The KV cache is allocated at the full `-c` when the context is created, so this
+value is a VRAM decision, not a limit on how much text the model can hold. At
+`q4_0` the cache is 5.62 GiB for 1048576 tokens and 1.41 GiB for 262144, both
+reported by `scripts/kv-budget.py`.
+
+A draft context is created at the same size, so `-c` also decides the draft's
+KV cache. Two measurements, with the MTP draft:
+
+| `-c` | Expert cache | Decode | Peak VRAM |
+| --- | --- | --- | --- |
+| 1048576 | 3000 MiB | 33 tok/s | 15.53 GiB |
+| 262144 | 6500 MiB | 51 tok/s | 15.06 GiB |
+
+Pass `CTX=1048576` to get the old context back, or `--max-model-len` style
+overrides with `scripts/run-llama-server.sh -c 131072`.
+
+The source comment notes that an explicit value also disables automatic context
+reduction, so the server will not quietly shrink the context to fit memory. It
+will fail instead. Run `scripts/preflight.sh` to see the arithmetic before you
+start.
 
 ### `-fa on` (line 1746)
 
@@ -259,19 +279,59 @@ chat template. The model card states that every benchmark in it was measured at
 To reproduce those numbers, add `--reasoning-effort xhigh`. The launch command
 does not set it, so the template default applies.
 
-### `--spec-type draft-mtp`, not in the command
+### `--spec-type draft-mtp`, in the command
 
 Every build carries the base model's multi-token-prediction layer, 0.49 GB
-inside shard 1. llama.cpp loads it only when asked:
+inside shard 1. llama.cpp loads it only when asked, and the launch command now
+asks:
 
 ```sh
-./scripts/run-llama-server.sh --spec-type draft-mtp --spec-draft-n-max 3
+--spec-type draft-mtp --spec-draft-n-max 3
 ```
 
 The model card reports 34% to 55% of drafted tokens accepted and 1.1 to 1.3
-times faster generation in a short test on one H200. That test used CUDA. The
-MTP layer also adds 0.57 GiB of KV cache at 1M context, which
-`scripts/kv-budget.py` reports separately.
+times faster generation in a short test on one H200. Measured here, on a prose
+prompt at 262144 context with a 6000 MiB expert cache, it is 48.6 tok/s against
+37.7 with drafting off, at 0.52 acceptance. `docs/tuning.md` has the sweep.
+
+The draft context is the main model's context: `common/speculative.cpp` sets
+`cparams.n_ctx = llama_n_ctx(ctx_tgt)` and an MTP context runs on the main
+model's weights, so this layer adds only its own KV cache, 0.57 GiB at 1M and
+0.14 GiB at 262144.
+
+### `-md <file>` and `--spec-type draft-dflash2`
+
+`-md` (line 4349) loads a separate draft model. `--spec-type` (line 4357)
+picks which speculation implementation to run; the accepted values are listed
+by `llama-server --help`. `draft-dflash2` is the block-diffusion draft with the
+candidate selector, converted from `RadixArk/Qwen4-35B-A3B-Dflash2` to GGUF by
+the repository named in `config/models.env`.
+
+The draft proposes a whole block per forward pass. Its trained block size is 8
+(one anchor plus 7 proposals), and `--spec-draft-n-max` (line 4223) is clamped
+to that. The draft reads five of the target's layers, listed as
+`dflash.target_layers = [20, 24, 28, 32, 36]` in the draft's metadata.
+
+Measured here, this draft accepts 0.61 of what it proposes on repeated text and
+0.11 on varied prose. The second figure is why it is not the default: a
+verification step that carries 8 tokens of experts costs more than the 0.8
+tokens it returns. `docs/tuning.md` has both numbers and the `n_max 3` variant
+that does better on prose.
+
+### `--spec-draft-type-k`, `--spec-draft-type-v` (lines 4173, 4186)
+
+KV cache type for the draft context only. The launch command leaves both unset,
+which keeps the draft at bf16, the type it was trained with. `DRAFT_CACHE_TYPE=q4_0`
+cuts the draft KV cache by about three quarters if VRAM is tight. The same
+block-size rule applies: `q4_0` has a block of 32, and the draft's head
+dimension is 128.
+
+### `--spec-draft-sampling` (line 4306)
+
+`greedy` or `probabilistic`. The default is greedy, which drafts the most likely
+path and lets the target verify it. `probabilistic` keeps the draft's
+distribution so the target can accept by rejection sampling. The launch command
+does not set it.
 
 ## Not in the command
 

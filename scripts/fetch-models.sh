@@ -4,7 +4,8 @@
 # The weights and the n-gram table come from HF_REPO. The multimodal projector
 # comes from HF_REPO_MMPROJ. Both are set in config/models.env.
 #
-# Total download for the default configuration: about 54 GiB.
+# Total download for the default configuration: about 54 GiB of model files
+# plus 0.40 GiB of DFlash2 draft. Set SKIP_DRAFT=1 to omit the draft.
 #
 # Set HF_TOKEN to reach a gated repository. Downloads resume when interrupted.
 set -euo pipefail
@@ -16,6 +17,7 @@ require_cmd curl
 
 [[ -n "${HF_REPO:-}" ]] || die "HF_REPO is empty in config/models.env"
 [[ -n "${HF_REPO_MMPROJ:-}" ]] || die "HF_REPO_MMPROJ is empty in config/models.env"
+[[ -n "${HF_REPO_DRAFT:-}" ]] || die "HF_REPO_DRAFT is empty in config/models.env"
 
 mkdir -p "$MODEL_DIR"
 
@@ -133,6 +135,13 @@ The file is incomplete. Run this script again to resume it."
 download "$HF_REPO"       "$FILE_WEIGHTS"
 download "$HF_REPO"       "$FILE_NGRAM"
 download "$HF_REPO_MMPROJ" "$FILE_MMPROJ"
+
+# The draft is only needed for SPEC=dflash2, but it is 0.40 GiB against the
+# 54 GiB of the model, so it is fetched unconditionally and keeps the launch
+# command usable without a second pass over the network.
+if [[ "${SKIP_DRAFT:-0}" != "1" ]]; then
+    download "$HF_REPO_DRAFT" "$FILE_DRAFT"
+fi
 
 log "Free disk space in models/: $(df -h --output=avail "$MODEL_DIR" | tail -1 | tr -d ' ')"
 ls -lhR "$MODEL_DIR"

@@ -116,11 +116,21 @@ real run over a single sweep row, and see below for the measured figure.
 
 ## The chosen setting
 
+The section above chose `--n-cpu-moe 40 --moe-cache-mib 2200 --ub 1024` at 1M
+context. Speculative decoding changed that, because a draft has to be verified in
+one batch and the batch fetches experts for every position in it. The current
+launch command is:
+
 ```sh
---n-cpu-moe 40 --moe-cache-mib 2200 --ub 1024
+-c 262144 --n-cpu-moe 40 --moe-cache-mib 6000 --ub 1024 --spec-type draft-mtp --spec-draft-n-max 3
 ```
 
-`--n-cpu-moe 40` and `-b 2048` stay as the command had them. Two values changed:
+The rest of this page covers the 1M measurements that led there. The next
+section covers the draft, and the rows are in
+[throughput-262k.csv](throughput-262k.csv).
+
+`--n-cpu-moe 40` and `-b 2048` stayed. The values below changed at 1M context,
+before the draft existed:
 
 | Flag | Was | Now | Why |
 | --- | --- | --- | --- |
@@ -171,3 +181,101 @@ The script polls `/sys/class/drm/cardN/device/mem_info_vram_used` during the
 request and reports the peak, not an idle reading. That distinction found a real
 difference: a short prompt once peaked at 15.15 GiB where a 30k-token prompt
 peaked at 15.33 GiB on the same configuration.
+
+## Speculative decoding, and why the cache had to grow first
+
+Two drafts are available and both were measured. The numbers below come from
+`scripts/measure-spec.sh` and are in
+[throughput-262k.csv](throughput-262k.csv). Every row uses 262144 context, one
+slot, greedy sampling, and a discarded warmup request.
+
+The two prompts matter. `repetitive` is the 481-token repeated sentence the rest
+of this repository benchmarks with. `prose` is a 609-token prompt assembled from
+these docs. A draft accepts far more of its proposals on the first, and reports
+about it are usually measured on text like the first, so both are here.
+
+| Draft | Expert cache | Repeated, tok/s | Prose, tok/s | Acceptance on prose |
+| --- | --- | --- | --- | --- |
+| off | 2200 MiB | 28.8 | 23.0 | n/a |
+| off | 6000 MiB | 34.6 | 32.4 | n/a |
+| `draft-mtp` | 2200 MiB | 47.0 | 23.0 | 0.52 |
+| `draft-mtp` | 6000 MiB | 72.9 | 41.5 | 0.52 |
+| `draft-mtp` | 6500 MiB | 75.8 | 43.9 | 0.52 |
+| `draft-dflash2` | 5000 MiB | 59.3 | 19.6 | 0.12 |
+| `draft-dflash2`, `n_max 3` | 5000 MiB | 55.8 | 31.2 | 0.35 |
+
+Read the table by column. On repeated text the DFlash2 draft is the better of the
+two drafts, and at 2200 MiB the MTP draft already nearly doubles the decode rate.
+On prose, DFlash2 with its trained block of 7 is slower than doing no drafting at
+all, and MTP is the only draft that pays.
+
+### Why verification needs a large cache
+
+The server prints what it accepted, which is what makes this measurable at all:
+
+```
+slot print_timing: id 0 | task 0 | draft acceptance = 0.51667 (155 accepted / 300 generated), mean len = 2.55
+```
+
+At 0.52 acceptance, MTP returns about 1.6 tokens per verification step. That
+step is a single forward pass over the drafted positions plus the anchor, so it
+fetches experts for all of them. A plain decode step fetches experts for one
+token. Drafting therefore multiplies expert traffic per step by the batch width
+and divides it by the accepted length.
+
+Whether that wins depends entirely on how much of the traffic the expert cache
+absorbs. At 2200 MiB it does not: MTP on prose is 23.0 tok/s, the same as no
+drafting. At 6000 MiB it does, and the same draft reaches 41.5. The cache was not
+tuned here to make decoding faster in itself, although it does; it was tuned
+because drafting is worthless without it.
+
+DFlash2 fails the same test from the other side. It accepts 0.12 of what it
+proposes on prose, so a step carrying 7 draft positions returns 0.8 tokens. No
+cache size recovers that. At `n_max 3` acceptance rises to 0.35 and it becomes
+worth about as much as no drafting, which is still short of MTP.
+
+The draft also changes the context decision. llama.cpp creates the draft context
+at the target's context size, so `-c` sizes two KV caches, not one. That is why
+the default context dropped from 1048576 to 262144 in the same change:
+
+| `-c` | Expert cache | Prose decode | Peak VRAM |
+| --- | --- | --- | --- |
+| 1048576 | 3000 MiB | 31.5 tok/s (MTP) | 15.79 GiB |
+| 262144 | 6000 MiB | 41.5 tok/s (MTP) | 14.48 GiB |
+
+At 1M the KV cache is 6.19 GiB with the MTP layer, which leaves room for almost
+no expert cache, and the draft has no space at all. Pass `CTX=1048576` to get the
+old behaviour back.
+
+### What the change gave
+
+Against the configuration this page opened with, `-c 1048576`,
+`--moe-cache-mib 2200`, no drafting, on the prose prompt:
+
+| Setting | Prose decode | Repeated decode |
+| --- | --- | --- |
+| 1M context, cache 2200, no draft | 23.0 tok/s | 28.8 tok/s |
+| 262144 context, cache 6000, MTP | 41.5 tok/s | 72.9 tok/s |
+
+That is 1.8 times on prose and 2.5 times on repeated text, from two flags that
+cost 0.49 GB of weights that were already in the file.
+
+### Reproducing this section
+
+```sh
+./scripts/measure-spec.sh                 # the full sweep, about 30 minutes
+SPEC_CONFIGS="mtp:6000 off:6000" ./scripts/measure-spec.sh
+SECTIONS=decode ./scripts/measure-spec.sh # skip the ladder and the 1M rows
+```
+
+`SPEC_CONFIGS` entries are `<spec>:<cache MiB>`, and `dflash2/3:5000` sets
+`--spec-draft-n-max 3`. `SPEC`, `MOE_CACHE_MIB`, `CTX`, `DRAFT_N_MAX`,
+`DRAFT_CACHE_TYPE` and `FILE_DRAFT` can all be overridden per run through the
+environment.
+
+Two measurement notes. Peak VRAM carries about half a gigabyte of noise from the
+compositor, so 6000 and 6500 MiB read as 14.4 to 15.1 GiB depending on the run;
+treat the ordering of near-identical peaks as noise and the ordering of
+throughput as signal. And the prose prompt is assembled from the docs at runtime,
+so editing these pages changes the prompt and moves the prose columns slightly.
+The repeated column does not move.

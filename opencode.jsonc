@@ -22,7 +22,7 @@
       },
       "models": {
         "qwen4": {
-          "name": "Qwen4 35B A3B, IQ3_XXS, 1M context",
+          "name": "Qwen4 35B A3B, IQ3_XXS, 262144 context",
           // Matches the --alias the server is started with.
           "modelID": "qwen4",
           "capabilities": {
@@ -42,7 +42,7 @@
             "maxTokensField": "max_tokens"
           },
           "limit": {
-            "context": 1048576,
+            "context": 262144,
             "output": 32768
           }
         }
