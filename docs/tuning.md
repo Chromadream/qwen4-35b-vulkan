@@ -279,3 +279,44 @@ treat the ordering of near-identical peaks as noise and the ordering of
 throughput as signal. And the prose prompt is assembled from the docs at runtime,
 so editing these pages changes the prompt and moves the prose columns slightly.
 The repeated column does not move.
+
+## Doubling the context to 524288
+
+512k context works with MTP drafting, and it costs almost nothing in decode. What
+it costs is VRAM headroom, because the KV cache doubles.
+
+`scripts/kv-budget.py` gives the arithmetic: the KV cache is 2.81 GiB at 524288
+tokens versus 1.41 GiB at 262144, and 3.09 GiB with the MTP layer loaded versus
+1.55. So 1.54 GiB has to come out of somewhere, and the only flexible item is the
+expert cache.
+
+Measured on the same 609-token prose prompt as the table above, with a 32k-token
+prompt for the prefill column, and VRAM polled at 0.3 s for the peak:
+
+| Context | Expert cache | Prose decode | Prefill at 32k | Peak VRAM | Headroom |
+| --- | --- | --- | --- | --- | --- |
+| 262144 | 6000 MiB | 41.5 tok/s | 602 tok/s | 14.5 GiB | 1.4 GiB |
+| 524288 | 4500 MiB | 40.6 to 41.6 tok/s | 574 tok/s | 15.32 GiB | 0.6 GiB |
+| 524288 | 5000 MiB | 43.4 to 44.7 tok/s | 577 tok/s | 15.73 GiB | 0.19 GiB |
+| 524288 | 5500 MiB | 46.0 tok/s | 382 tok/s | 15.78 GiB | too tight |
+
+4500 MiB is the largest cache that leaves headroom worth having. 5000 MiB is
+faster and still starts, but 0.19 GiB of headroom does not survive a browser
+window opening or a second monitor waking up, and the failure mode is a load that
+dies or a compositor that stutters.
+
+To run 512k:
+
+```sh
+CTX=524288 MOE_CACHE_MIB=4500 ./scripts/run-llama-server.sh
+```
+
+Decode stays where it is because the expert cache and the context trade against
+each other at roughly the same exchange rate: 1.5 GiB of cache buys about as much
+decode as 1.5 GiB of KV cache costs. The default stays at 262144 with a 6000 MiB
+cache, because that leaves 1.4 GiB free and a 1M-token request is not what this
+machine is used for.
+
+One caveat on the numbers: the peak VRAM figures move by up to 0.5 GiB between
+runs from the compositor, so 4500 and 5000 MiB are closer together than the table
+suggests. The context arithmetic is exact; the headroom is not.
