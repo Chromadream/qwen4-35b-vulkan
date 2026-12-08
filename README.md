@@ -130,6 +130,17 @@ I srv  server_on_li: listening on http://127.0.0.1:9931
 
 Pass `--port 8080` to pin the old port, or set `LLAMA_ARG_PORT`.
 
+## Driving it from Pi
+
+```sh
+./scripts/serve-pi.sh --ctx 524288 --mtp on
+```
+
+That starts the server at 512k with MTP drafting and declares the same context in
+`~/.pi/agent/models.json`, reading the value back from the running server so the
+two cannot disagree. `--list` shows the validated context and cache pairs,
+`--stop` stops the server. See [docs/pi.md](docs/pi.md).
+
 ## Driving it from OpenCode
 
 ```sh
@@ -159,6 +170,7 @@ docs/throughput.csv          the 1M rows behind docs/throughput.md
 docs/throughput-262k.csv     the speculative decoding rows at 262144
 scripts/audit-html.py        check a generated page in Chrome for white colors
 scripts/opencode.sh          start the server, then open OpenCode
+scripts/serve-pi.sh          start at a chosen context, then update Pi's model file
 scripts/run-llama-server.sh  the launch command
 demos/                       the one-shot tic-tac-toe page and screenshots
 docs/                        audit notes and reference
@@ -179,5 +191,5 @@ vendor/                      the llama.cpp checkout and build
 | [docs/engines.md](docs/engines.md) | llama.cpp against vLLM and SGLang on this machine, with the results of each attempt |
 | [docs/throughput.md](docs/throughput.md) | Prefill and decode throughput, and how speed falls with context depth |
 | [docs/opencode.md](docs/opencode.md) | Driving this server from OpenCode, with no global install |
-| [docs/pi.md](docs/pi.md) | Registering the model in Pi, and what a turn actually costs |
+| [docs/pi.md](docs/pi.md) | Registering the model in Pi, the script that keeps its context honest, and what a turn costs |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Known failure modes on this hardware |
